@@ -1,4 +1,4 @@
-import { isAccountAuthError } from "../api/client";
+import { isAccountAuthError, isRiskControlError } from "../api/client";
 import { fetchFollowingList } from "../api/relation";
 import { generateBiliTicket } from "../api/signatures/biliTicket";
 import { config } from "../config";
@@ -18,6 +18,11 @@ import { logger } from "../utils/logger";
 import { notifyNewVideos } from "../utils/notifier/notifier";
 import { DetailsService, type RelatedVideoWorkItem } from "./details.service";
 import { DynamicsService } from "./dynamics.service";
+
+/** First wait after bilibili's risk control refuses the tracker's requests. */
+const RISK_CONTROL_FIRST_PAUSE_MS = 4 * 3600 * 1000;
+/** Wait before each further retry while risk control keeps refusing. */
+const RISK_CONTROL_REPEAT_PAUSE_MS = 24 * 3600 * 1000;
 
 interface PendingRetry {
   workItem: RelatedVideoWorkItem;
@@ -42,6 +47,12 @@ export class DynamicTracker {
   private followingStartupTimer: ReturnType<typeof setTimeout> | null = null;
   private followingTimer: ReturnType<typeof setInterval> | null = null;
   private pageWatchdog: ReturnType<typeof setInterval> | null = null;
+  /** Until this time (ms) the tracker sends no requests after risk control. */
+  private pausedUntil = 0;
+  /** Risk-control pauses since the last successful run. */
+  private riskControlPauses = 0;
+  /** Background tasks currently running or waiting out a pause. */
+  private activeBackgroundTasks = new Set<string>();
 
   constructor(account: AccountContext) {
     this.account = account;
@@ -60,6 +71,8 @@ export class DynamicTracker {
     this.startFollowingSyncSchedule();
 
     while (this.isRunning) {
+      await this.waitWhilePaused();
+      if (!this.isRunning) break;
       const uid = this.account.uid || "unknown";
       const endFetchCycle = fetchCycleDurationSeconds.startTimer({ uid });
       try {
@@ -72,11 +85,16 @@ export class DynamicTracker {
         }
         fetchCyclesTotal.inc({ uid, result: "success" });
         lastSuccessfulFetchTimestampSeconds.set({ uid }, Date.now() / 1000);
+        this.riskControlPauses = 0;
 
         await sleep(config.application.fetchInterval);
       } catch (error) {
         endFetchCycle();
         fetchCyclesTotal.inc({ uid, result: "error" });
+        if (isRiskControlError(error)) {
+          this.pauseForRiskControl("feed check", error);
+          continue;
+        }
         if (isAccountAuthError(error)) {
           logger.error(
             `[uid=${this.account.uid}] Authenticated tracker disabled: ${error.message}`,
@@ -107,6 +125,61 @@ export class DynamicTracker {
     if (this.followingTimer) {
       clearInterval(this.followingTimer);
       this.followingTimer = null;
+    }
+    this.stopPageWatchdog();
+  }
+
+  /**
+   * Stop sending requests for a while after risk control: 4 h the first time,
+   * then 24 h per further refusal until a run succeeds again. Several tasks
+   * can hit risk control at once; only the first one starts a pause.
+   */
+  private pauseForRiskControl(source: string, error: Error) {
+    if (this.pausedUntil > Date.now()) return;
+    const pauseMs =
+      this.riskControlPauses === 0
+        ? RISK_CONTROL_FIRST_PAUSE_MS
+        : RISK_CONTROL_REPEAT_PAUSE_MS;
+    this.riskControlPauses++;
+    this.pausedUntil = Date.now() + pauseMs;
+    this.stopPageWatchdog();
+    logger.warn(
+      `[uid=${this.account.uid}] Risk control during ${source}; pausing the tracker for ` +
+        `${pauseMs / 3600_000}h, next retry at ${new Date(this.pausedUntil).toISOString()}: ${error.message}`,
+    );
+  }
+
+  private async waitWhilePaused() {
+    while (this.isRunning && this.pausedUntil > Date.now()) {
+      await sleep(this.pausedUntil - Date.now());
+    }
+  }
+
+  /**
+   * Run a scheduled task, waiting out risk-control pauses and retrying it
+   * after each one. A run already in progress or waiting is not doubled.
+   */
+  private async runPausable(
+    name: string,
+    task: () => Promise<void>,
+  ): Promise<void> {
+    if (this.activeBackgroundTasks.has(name)) return;
+    this.activeBackgroundTasks.add(name);
+    try {
+      while (this.isRunning) {
+        await this.waitWhilePaused();
+        if (!this.isRunning) return;
+        try {
+          await task();
+          this.riskControlPauses = 0;
+          return;
+        } catch (error) {
+          if (!isRiskControlError(error)) throw error;
+          this.pauseForRiskControl(name, error);
+        }
+      }
+    } finally {
+      this.activeBackgroundTasks.delete(name);
     }
   }
 
@@ -511,8 +584,9 @@ export class DynamicTracker {
       config.application.retrospectiveInterval || 7 * 24 * 3600 * 1000;
 
     this.retrospectiveTimer = setInterval(() => {
-      if (!this.isRunning) return;
-      this.runRetrospective().catch((err) => {
+      this.runPausable("retrospective scan", () =>
+        this.runRetrospective(),
+      ).catch((err) => {
         if (isAccountAuthError(err)) {
           logger.error(
             `[uid=${this.account.uid}] Retrospective auth failure; disabling tracker: ${err.message}`,
@@ -557,6 +631,7 @@ export class DynamicTracker {
         `[uid=${uid}] Following status synced: ${followingIds.size} users marked as followed`,
       );
     } catch (error) {
+      if (isRiskControlError(error)) throw error;
       if (isAccountAuthError(error)) {
         logger.error(
           `[uid=${uid}] Following sync auth failure; disabling tracker: ${error.message}`,
@@ -576,10 +651,7 @@ export class DynamicTracker {
     if (elapsed >= intervalMs) {
       // Never synced, or overdue — delay 30s to avoid hitting API right at startup
       this.followingStartupTimer = setTimeout(
-        () =>
-          this.syncFollowingStatus().catch((err) =>
-            logger.error("Following sync error:", err),
-          ),
+        () => this.runFollowingSync(),
         30_000,
       );
       logger.info(
@@ -593,11 +665,15 @@ export class DynamicTracker {
       );
     }
 
-    this.followingTimer = setInterval(() => {
-      if (!this.isRunning) return;
-      this.syncFollowingStatus().catch((err) =>
-        logger.error("Following sync error:", err),
-      );
-    }, intervalMs);
+    this.followingTimer = setInterval(
+      () => this.runFollowingSync(),
+      intervalMs,
+    );
+  }
+
+  private runFollowingSync() {
+    this.runPausable("following sync", () => this.syncFollowingStatus()).catch(
+      (err) => logger.error("Following sync error:", err),
+    );
   }
 }

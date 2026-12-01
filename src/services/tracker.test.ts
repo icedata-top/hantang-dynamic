@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import axios from "axios";
+import { AccountAuthError } from "../api/client";
 import { config } from "../config";
 import type { AccountContext } from "../core/account";
 import { StateManager } from "../core/state";
@@ -278,5 +279,230 @@ test("a traversal that could not reach its videos keeps the frontier and is retr
     config.application.apiWaitTime = originalWait;
     config.application.apiRetryTimes = originalRetries;
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+const HOUR = 3600 * 1000;
+
+/**
+ * A tracker on a temporary state file whose feed always returns one new video
+ * dynamic, with time driven by mocked timers. `processVideo` decides each
+ * video's outcome; `videoTimes` records when videos were requested.
+ */
+function pausingTracker(processVideo: () => Promise<unknown>) {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-pause-"));
+  const path = join(directory, "state_7.json");
+  const stateManager = new StateManager(path);
+  stateManager.updateTicket("ticket", Date.now() / 1000 + 30 * 86400);
+  stateManager.updateFollowingSync();
+  let nextId = 1000;
+  const client = axios.create({
+    adapter: async (request) => ({
+      data: {
+        code: 0,
+        data: {
+          items: [
+            {
+              id_str: String(nextId++),
+              type: "DYNAMIC_TYPE_AV",
+              basic: { rid_str: "4242" },
+              modules: {
+                module_author: {
+                  mid: 7,
+                  name: "author",
+                  pub_ts: String(Math.floor(Date.now() / 1000)),
+                },
+              },
+            },
+          ],
+          offset: "next",
+          has_more: false,
+        },
+      },
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      config: request,
+    }),
+  });
+  const tracker = new DynamicTracker({
+    uid: "7",
+    stateManager,
+    dynamicClient: client,
+  } as AccountContext);
+  // The daily following sync would reach bilibili; it is not under test here.
+  Reflect.set(tracker, "syncFollowingStatus", async () => {});
+  const videoTimes: number[] = [];
+  Reflect.set(tracker, "detailsService", {
+    saveDynamic: async () => {},
+    processVideo: async () => {
+      videoTimes.push(Date.now());
+      return processVideo();
+    },
+  });
+  return {
+    tracker,
+    videoTimes,
+    savedFrontier: () => new StateManager(path).lastFeedDynamicId,
+    lastFeedId: () => BigInt(nextId - 1),
+    cleanup: () => rmSync(directory, { recursive: true, force: true }),
+  };
+}
+
+async function settle() {
+  for (let i = 0; i < 50; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+function withTrackerConfig(values: Partial<typeof config.application>) {
+  const original = { ...config.application };
+  Object.assign(config.application, values);
+  return () => Object.assign(config.application, original);
+}
+
+const riskControl = () => new AccountAuthError(-352, "7", "Risk control");
+
+test("risk control pauses the tracker 4h, then 24h, until a cycle succeeds", async (t) => {
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.UTC(2026, 11, 1),
+  });
+  const warnings: string[] = [];
+  t.mock.method(console, "warn", (...args: unknown[]) => {
+    warnings.push(args.join(" "));
+  });
+  const refusedAttempts = new Set([0, 1, 3]);
+  let attempt = 0;
+  const run = pausingTracker(async () => {
+    if (refusedAttempts.has(attempt++)) throw riskControl();
+    return { video: null, relatedVideos: [] };
+  });
+  const restoreConfig = withTrackerConfig({
+    fetchInterval: 60_000,
+    apiWaitTime: 0,
+  });
+  try {
+    const t0 = Date.now();
+    void run.tracker.start();
+    await settle();
+    assert.deepEqual(run.videoTimes, [t0]);
+    assert.equal(Reflect.get(run.tracker, "isRunning"), true);
+    assert.match(
+      warnings.join("\n"),
+      new RegExp(`next retry at ${new Date(t0 + 4 * HOUR).toISOString()}`),
+    );
+
+    t.mock.timers.tick(4 * HOUR - 1);
+    await settle();
+    assert.equal(run.videoTimes.length, 1);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(run.videoTimes, [t0, t0 + 4 * HOUR]);
+
+    t.mock.timers.tick(24 * HOUR - 1);
+    await settle();
+    assert.equal(run.videoTimes.length, 2);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(run.videoTimes[2], t0 + 28 * HOUR);
+    assert.equal(run.savedFrontier(), run.lastFeedId());
+
+    // The next cycle is refused again: the wait starts over at 4h.
+    t.mock.timers.tick(60_000);
+    await settle();
+    assert.equal(run.videoTimes[3], t0 + 28 * HOUR + 60_000);
+    t.mock.timers.tick(4 * HOUR);
+    await settle();
+    assert.equal(run.videoTimes[4], t0 + 32 * HOUR + 60_000);
+    assert.equal(Reflect.get(run.tracker, "isRunning"), true);
+  } finally {
+    run.tracker.stop();
+    restoreConfig();
+    run.cleanup();
+  }
+});
+
+test("risk control during the retrospective scan pauses and retries it", async (t) => {
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.UTC(2026, 11, 1),
+  });
+  t.mock.method(console, "warn", () => {});
+  let t0 = 0;
+  // bilibili refuses every request between 1h and 29h after the start.
+  const run = pausingTracker(async () => {
+    const elapsed = Date.now() - t0;
+    if (elapsed >= HOUR && elapsed < 29 * HOUR) throw riskControl();
+    return { video: null, relatedVideos: [] };
+  });
+  const retrospectiveStarts: number[] = [];
+  const retrospective = Reflect.get(run.tracker, "runRetrospective");
+  Reflect.set(run.tracker, "runRetrospective", () => {
+    retrospectiveStarts.push(Date.now() - t0);
+    return Reflect.apply(retrospective, run.tracker, []);
+  });
+  const restoreConfig = withTrackerConfig({
+    fetchInterval: 2 * HOUR,
+    retrospectiveInterval: HOUR,
+    apiWaitTime: 0,
+  });
+  try {
+    t0 = Date.now();
+    void run.tracker.start();
+    await settle();
+    const firstFrontier = run.savedFrontier();
+    assert.equal(firstFrontier, run.lastFeedId());
+
+    t.mock.timers.tick(HOUR);
+    await settle();
+    assert.deepEqual(retrospectiveStarts, [HOUR]);
+    assert.equal(Reflect.get(run.tracker, "isRunning"), true);
+    assert.equal(Reflect.get(run.tracker, "pageWatchdog"), null);
+
+    // The feed check due at 2h waits for the pause as well.
+    t.mock.timers.tick(4 * HOUR - 1);
+    await settle();
+    assert.deepEqual(retrospectiveStarts, [HOUR]);
+    assert.deepEqual(run.videoTimes, [t0, t0 + HOUR]);
+
+    t.mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(retrospectiveStarts, [HOUR, 5 * HOUR]);
+    assert.equal(run.savedFrontier(), firstFrontier);
+
+    t.mock.timers.tick(24 * HOUR - 1);
+    await settle();
+    assert.deepEqual(retrospectiveStarts, [HOUR, 5 * HOUR]);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(retrospectiveStarts, [HOUR, 5 * HOUR, 29 * HOUR]);
+    assert.equal(run.savedFrontier(), run.lastFeedId());
+    assert.equal(Reflect.get(run.tracker, "riskControlPauses"), 0);
+  } finally {
+    run.tracker.stop();
+    restoreConfig();
+    run.cleanup();
+  }
+});
+
+test("a logged-out account still stops the tracker and its page watchdog", async (t) => {
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.UTC(2026, 11, 1),
+  });
+  t.mock.method(console, "error", () => {});
+  const run = pausingTracker(async () => {
+    throw new AccountAuthError(-101, "7", "Account not logged in");
+  });
+  const restoreConfig = withTrackerConfig({ apiWaitTime: 0 });
+  try {
+    await run.tracker.start();
+    assert.equal(Reflect.get(run.tracker, "isRunning"), false);
+    assert.equal(Reflect.get(run.tracker, "pageWatchdog"), null);
+    assert.equal(run.savedFrontier(), 0n);
+  } finally {
+    restoreConfig();
+    run.cleanup();
   }
 });
