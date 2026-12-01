@@ -8,6 +8,7 @@ import type {
 import { logger } from "../utils/logger";
 import {
   isAccountAuthError,
+  isTransportFailureError,
   type RequestConfig,
   webInterfaceClient,
   webInterfaceDirectClient,
@@ -94,6 +95,11 @@ export const fetchVideoFullDetail = async (
       if (isAccountAuthError(proxyError)) {
         throw proxyError;
       }
+      // The proxy never answered: do not send authenticated requests
+      // directly while it is down, and keep the failure distinguishable.
+      if (isTransportFailureError(proxyError)) {
+        throw proxyError;
+      }
       // VIDEO_UNAVAILABLE is definitive — don't retry on direct
       if (
         proxyError instanceof Error &&
@@ -126,6 +132,10 @@ export const fetchVideoFullDetail = async (
     return checkResponseCode(response.data, id);
   } catch (error) {
     if (isAccountAuthError(error)) {
+      throw error;
+    }
+    // No answer from Bilibili: not a verdict on the video, keep the type.
+    if (isTransportFailureError(error)) {
       throw error;
     }
     // VIDEO_UNAVAILABLE propagates directly

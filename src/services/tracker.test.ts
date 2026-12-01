@@ -3,13 +3,18 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import axios from "axios";
-import { AccountAuthError } from "../api/client";
+import axios, { AxiosError } from "axios";
+import {
+  AccountAuthError,
+  webInterfaceClient,
+  webInterfaceDirectClient,
+} from "../api/client";
 import { config } from "../config";
 import type { AccountContext } from "../core/account";
 import { StateManager } from "../core/state";
+import { Database } from "../database";
 import type { BiliDynamicCard, VideoData } from "../types";
-import type { RelatedVideoWorkItem } from "./details.service";
+import { DetailsService, type RelatedVideoWorkItem } from "./details.service";
 import { DynamicTracker } from "./tracker";
 
 test("only a completed mixed scan persists an account's frontier", async () => {
@@ -276,6 +281,109 @@ test("a traversal that could not reach its videos keeps the frontier and is retr
     assert.equal(await check(), true);
     assert.equal(new StateManager(path).lastFeedDynamicId, 900n);
   } finally {
+    config.application.apiWaitTime = originalWait;
+    config.application.apiRetryTimes = originalRetries;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a proxy outage on the real detail path keeps the frontier and never reaches the direct client", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-proxy-down-"));
+  const path = join(directory, "state_7.json");
+  const stateManager = new StateManager(path);
+  const client = axios.create({
+    adapter: async (request) => ({
+      data: {
+        code: 0,
+        data: {
+          items: [
+            {
+              id_str: "900",
+              type: "DYNAMIC_TYPE_AV",
+              basic: { rid_str: "4242" },
+              modules: {
+                module_author: {
+                  mid: 7,
+                  name: "author",
+                  pub_ts: String(Math.floor(Date.now() / 1000)),
+                },
+              },
+            },
+          ],
+          offset: "next",
+          has_more: false,
+        },
+      },
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      config: request,
+    }),
+  });
+  const tracker = new DynamicTracker({
+    uid: "7",
+    stateManager,
+    dynamicClient: client,
+  } as AccountContext);
+  const calls = { proxy: 0, direct: 0 };
+  const detailsService = new DetailsService({
+    webInterfaceClient: webInterfaceDirectClient,
+  });
+  Reflect.set(detailsService, "saveDynamic", async () => {});
+  Reflect.set(tracker, "detailsService", detailsService);
+
+  const database = Database.getInstance();
+  const originalHasProcessed = database.hasProcessedVideoById;
+  const originalProxyAdapter = webInterfaceClient.defaults.adapter;
+  const originalDirectAdapter = webInterfaceDirectClient.defaults.adapter;
+  const originalProxyUrl = config.bilibili.apiProxyUrl;
+  const originalWait = config.application.apiWaitTime;
+  const originalRetries = config.application.apiRetryTimes;
+  const originalPost = axios.post;
+  const originalConsole = { error: console.error, warn: console.warn };
+  // A request without a valid ticket asks Bilibili for one; keep that offline.
+  axios.post = (async () => ({
+    data: {
+      code: 0,
+      data: {
+        ticket: "t",
+        created_at: Math.floor(Date.now() / 1000),
+        ttl: 259200,
+      },
+    },
+  })) as typeof axios.post;
+  database.hasProcessedVideoById = async () => false;
+  webInterfaceClient.defaults.adapter = async (request) => {
+    calls.proxy++;
+    throw new AxiosError("timeout", "ECONNABORTED", request);
+  };
+  webInterfaceDirectClient.defaults.adapter = async (request) => {
+    calls.direct++;
+    throw new AxiosError("timeout", "ECONNABORTED", request);
+  };
+  config.bilibili.apiProxyUrl = "https://proxy.example.test";
+  config.application.apiWaitTime = 0;
+  config.application.apiRetryTimes = 1;
+  console.error = () => {};
+  console.warn = () => {};
+  try {
+    const check = Reflect.apply(
+      Reflect.get(tracker, "checkDynamics"),
+      tracker,
+      [],
+    ) as Promise<boolean>;
+    assert.equal(await check, false);
+    assert.ok(calls.proxy > 0);
+    assert.equal(calls.direct, 0);
+    assert.equal(new StateManager(path).lastFeedDynamicId, 0n);
+  } finally {
+    console.error = originalConsole.error;
+    console.warn = originalConsole.warn;
+    axios.post = originalPost;
+    database.hasProcessedVideoById = originalHasProcessed;
+    webInterfaceClient.defaults.adapter = originalProxyAdapter;
+    webInterfaceDirectClient.defaults.adapter = originalDirectAdapter;
+    config.bilibili.apiProxyUrl = originalProxyUrl;
     config.application.apiWaitTime = originalWait;
     config.application.apiRetryTimes = originalRetries;
     rmSync(directory, { recursive: true, force: true });

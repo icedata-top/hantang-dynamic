@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import axios, { type AxiosAdapter, AxiosError } from "axios";
+import { webInterfaceClient, webInterfaceDirectClient } from "../api/client";
 import { config } from "../config";
 import { Database } from "../database";
 import type { BiliDynamicCard } from "../types";
@@ -524,3 +526,68 @@ test("a retried pipeline still reports a video it already persisted", async () =
     database.addDiscoveredUser = originalAddDiscoveredUser;
   }
 });
+
+for (const proxy of [true, false]) {
+  test(`processVideo reports a transport failure when ${proxy ? "the proxy" : "the direct client"} never answers`, async () => {
+    const database = Database.getInstance();
+    const originalHasProcessed = database.hasProcessedVideoById;
+    const originalProxyAdapter = webInterfaceClient.defaults.adapter;
+    const originalDirectAdapter = webInterfaceDirectClient.defaults.adapter;
+    const originalProxyUrl = config.bilibili.apiProxyUrl;
+    const originalWait = config.application.apiWaitTime;
+    const originalRetries = config.application.apiRetryTimes;
+    const originalPost = axios.post;
+    const calls = { proxy: 0, direct: 0 };
+    const timeout =
+      (side: "proxy" | "direct"): AxiosAdapter =>
+      async (request) => {
+        calls[side]++;
+        throw new AxiosError("timeout", "ECONNABORTED", request);
+      };
+    // A request without a valid ticket asks Bilibili for one; keep that offline.
+    axios.post = (async () => ({
+      data: {
+        code: 0,
+        data: {
+          ticket: "t",
+          created_at: Math.floor(Date.now() / 1000),
+          ttl: 259200,
+        },
+      },
+    })) as typeof axios.post;
+    database.hasProcessedVideoById = async () => false;
+    webInterfaceClient.defaults.adapter = timeout("proxy");
+    webInterfaceDirectClient.defaults.adapter = timeout("direct");
+    config.bilibili.apiProxyUrl = proxy
+      ? "https://proxy.example.test"
+      : undefined;
+    config.application.apiWaitTime = 0;
+    config.application.apiRetryTimes = 1;
+    const originalConsole = { error: console.error, warn: console.warn };
+    console.error = () => {};
+    console.warn = () => {};
+
+    try {
+      const service = new DetailsService({
+        webInterfaceClient: webInterfaceDirectClient,
+      });
+      const result = await service.processVideo({
+        desc: { type: 8, bvid: "BV1down", dynamic_id: 1, dynamic_id_str: "1" },
+      } as unknown as BiliDynamicCard);
+
+      assert.equal(result.failed, true);
+      assert.equal(result.transportFailure, true);
+      assert.equal(calls.direct, proxy ? 0 : 2);
+    } finally {
+      console.error = originalConsole.error;
+      console.warn = originalConsole.warn;
+      axios.post = originalPost;
+      database.hasProcessedVideoById = originalHasProcessed;
+      webInterfaceClient.defaults.adapter = originalProxyAdapter;
+      webInterfaceDirectClient.defaults.adapter = originalDirectAdapter;
+      config.bilibili.apiProxyUrl = originalProxyUrl;
+      config.application.apiWaitTime = originalWait;
+      config.application.apiRetryTimes = originalRetries;
+    }
+  });
+}
