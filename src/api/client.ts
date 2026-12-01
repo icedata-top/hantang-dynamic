@@ -582,14 +582,14 @@ function createClient(
             );
           }
           logger.error(
-            `[account=${accountLabel}] Risk control failed; dynamic tracking is paused and will retry later.\n` +
-              `[account=${accountLabel}] 风控失败，动态追踪已暂停，稍后自动重试。`,
+            `[account=${accountLabel}] Risk control failed; this account's requests are paused and will retry later.\n` +
+              `[account=${accountLabel}] 风控失败，该账号的请求已暂停，稍后自动重试。`,
           );
           await notifyAccountAuthFailureOnce(
             accountLabel,
             response.data.code,
-            `[account=${accountLabel}] Risk control failed; dynamic tracking is paused and retries automatically after a wait.\n` +
-              `[account=${accountLabel}] 风控失败，动态追踪已暂停，等待一段时间后自动重试。`,
+            `[account=${accountLabel}] Risk control failed; this account's requests are paused and retry automatically after a wait.\n` +
+              `[account=${accountLabel}] 风控失败，该账号的请求已暂停，等待一段时间后自动重试。`,
           );
           throw new AccountAuthError(
             response.data.code,

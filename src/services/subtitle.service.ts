@@ -1,4 +1,4 @@
-import { isAccountAuthError } from "../api/client";
+import { isAccountAuthError, isRiskControlError } from "../api/client";
 import {
   fetchPlayerSubtitleTracks,
   fetchSubtitleJson,
@@ -26,9 +26,14 @@ import {
 import { logger } from "../utils/logger";
 
 const NO_JOB_IDLE_SLEEP_MS = 10 * 60 * 1000;
+/** First wait after bilibili's risk control refuses an account's subtitle requests. */
+const RISK_CONTROL_FIRST_PAUSE_MS = 4 * 3600 * 1000;
+/** Wait before each further retry while risk control keeps refusing that account. */
+const RISK_CONTROL_REPEAT_PAUSE_MS = 24 * 3600 * 1000;
 
 type SubtitleTickOutcome =
   | "no_job"
+  | "no_account"
   | "skipped"
   | "has_manual"
   | "partial_manual"
@@ -54,6 +59,10 @@ function cancellableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function accountUid(account: AccountContext): string {
+  return account.uid || "unknown";
+}
+
 function getSubtitleStyle(json: BiliSubtitleStyle): BiliSubtitleStyle {
   return {
     font_size: json.font_size,
@@ -73,6 +82,10 @@ export class SubtitleService {
   private readonly accounts: AccountContext[];
   private accountIndex = 0;
   private disabledAccountUids = new Set<string>();
+  /** Per account uid: until this time (ms) the account sends no subtitle requests. */
+  private pausedUntil = new Map<string, number>();
+  /** Per account uid: risk-control pauses since the account's last completed job. */
+  private riskControlPauses = new Map<string, number>();
   private isRunning = false;
   private loopPromise: Promise<void> | null = null;
   private abortController: AbortController | null = null;
@@ -86,12 +99,6 @@ export class SubtitleService {
 
   private get account(): AccountContext {
     return this.accounts[this.accountIndex];
-  }
-
-  private get enabledAccounts(): AccountContext[] {
-    return this.accounts.filter(
-      (account) => !this.disabledAccountUids.has(account.uid || "unknown"),
-    );
   }
 
   start(): void {
@@ -130,6 +137,10 @@ export class SubtitleService {
             config.subtitle.fetchIntervalMs,
             NO_JOB_IDLE_SLEEP_MS,
           );
+        } else if (outcome === "no_account") {
+          sleepMs =
+            this.msUntilNextRetry() ??
+            Math.max(config.subtitle.fetchIntervalMs, NO_JOB_IDLE_SLEEP_MS);
         }
       } catch (error) {
         this.recordTick("error");
@@ -146,24 +157,64 @@ export class SubtitleService {
     subtitleTicksTotal.inc({ outcome });
   }
 
-  private nextEnabledAccount(): AccountContext | null {
-    if (this.disabledAccountUids.size >= this.accounts.length) return null;
-
-    for (let offset = 1; offset <= this.accounts.length; offset++) {
-      const index = (this.accountIndex + offset) % this.accounts.length;
-      const account = this.accounts[index];
-      if (!this.disabledAccountUids.has(account.uid || "unknown")) {
-        this.accountIndex = index;
-        return account;
-      }
-    }
-
-    return null;
+  private isAvailable(account: AccountContext, now: number): boolean {
+    const uid = accountUid(account);
+    return (
+      !this.disabledAccountUids.has(uid) &&
+      (this.pausedUntil.get(uid) ?? 0) <= now
+    );
   }
 
-  private async disableCurrentAccount(error: Error): Promise<boolean> {
-    const account = this.account;
-    const uid = account.uid || "unknown";
+  /**
+   * Make the first account in configured order that is neither disabled nor
+   * paused the current one, so a paused account takes jobs again once its
+   * pause is over. Returns null when every account is disabled or paused.
+   */
+  private selectAccount(): AccountContext | null {
+    const now = Date.now();
+    const index = this.accounts.findIndex((account) =>
+      this.isAvailable(account, now),
+    );
+    if (index === -1) return null;
+    this.accountIndex = index;
+    return this.accounts[index];
+  }
+
+  /** Time until the earliest paused account may be retried; null if none is paused. */
+  private msUntilNextRetry(): number | null {
+    const now = Date.now();
+    let earliest: number | null = null;
+    for (const account of this.accounts) {
+      const uid = accountUid(account);
+      if (this.disabledAccountUids.has(uid)) continue;
+      const until = this.pausedUntil.get(uid) ?? 0;
+      if (until > now && (earliest === null || until < earliest)) {
+        earliest = until;
+      }
+    }
+    return earliest === null ? null : earliest - now;
+  }
+
+  /**
+   * Stop using an account for a while after risk control: 4 h the first time,
+   * then 24 h per further refusal until it completes a job again.
+   */
+  private pauseAccount(account: AccountContext, error: Error): void {
+    const uid = accountUid(account);
+    const pauses = this.riskControlPauses.get(uid) ?? 0;
+    const pauseMs =
+      pauses === 0 ? RISK_CONTROL_FIRST_PAUSE_MS : RISK_CONTROL_REPEAT_PAUSE_MS;
+    this.riskControlPauses.set(uid, pauses + 1);
+    const until = Date.now() + pauseMs;
+    this.pausedUntil.set(uid, until);
+    logger.warn(
+      `[uid=${uid}] Risk control on subtitle requests; pausing this account for ` +
+        `${pauseMs / 3600_000}h, next retry at ${new Date(until).toISOString()}: ${error.message}`,
+    );
+  }
+
+  private disableAccount(account: AccountContext, error: Error): void {
+    const uid = accountUid(account);
     if (!this.disabledAccountUids.has(uid)) {
       this.disabledAccountUids.add(uid);
       const message =
@@ -172,19 +223,24 @@ export class SubtitleService {
       logger.error(message);
     }
 
-    const nextAccount = this.nextEnabledAccount();
-    if (!nextAccount) {
+    if (this.disabledAccountUids.size >= this.accounts.length) {
       logger.error("All subtitle accounts are disabled by auth failures");
-      return false;
+      return;
     }
-
-    logger.warn(
-      `[uid=${uid}] Switching subtitle service to uid=${nextAccount.uid || "unknown"}`,
+    const nextAccount = this.accounts.find((candidate) =>
+      this.isAvailable(candidate, Date.now()),
     );
-    return true;
+    if (nextAccount) {
+      logger.warn(
+        `[uid=${uid}] Switching subtitle service to uid=${accountUid(nextAccount)}`,
+      );
+    }
   }
 
   private async processOne(): Promise<SubtitleTickOutcome> {
+    // With every account disabled or paused, leave the jobs pending.
+    if (!this.selectAccount()) return "no_account";
+
     const job = await this.db.selectNextSubtitleJob();
     if (!job) return "no_job";
 
@@ -202,23 +258,29 @@ export class SubtitleService {
         `Fetching subtitles for aid=${job.aid} bvid=${job.bvid} view=${job.lastView?.toString() ?? "unknown"}`,
       );
 
-      while (this.enabledAccounts.length > 0) {
+      // Retry the job with the next account when one is refused; the job
+      // stays pending without a recorded failure once none is left.
+      let account = this.selectAccount();
+      while (account) {
         try {
           const outcome = await this.processJobWithCurrentAccount(
             job.aid,
             job.bvid,
           );
+          this.riskControlPauses.delete(accountUid(account));
           return outcome;
         } catch (error) {
-          if (isAccountAuthError(error)) {
-            const switched = await this.disableCurrentAccount(error);
-            if (switched) continue;
+          if (isRiskControlError(error)) {
+            this.pauseAccount(account, error);
+          } else if (isAccountAuthError(error)) {
+            this.disableAccount(account, error);
+          } else {
+            throw error;
           }
-          throw error;
         }
+        account = this.selectAccount();
       }
-
-      throw new Error("All subtitle accounts are disabled by auth failures");
+      return "no_account";
     } catch (error) {
       const message = getErrorMessage(error);
       const failure = await this.db.recordSubtitleFailure(job.aid, message);
