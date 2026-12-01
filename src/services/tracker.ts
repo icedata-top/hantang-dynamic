@@ -35,6 +35,8 @@ export class DynamicTracker {
   private dynamicsService: DynamicsService;
   private detailsService: DetailsService;
   private pendingRetries = new Map<string, PendingRetry>();
+  /** Videos given up on in this traversal because their requests got no answer. */
+  private transportDroppedCount = 0;
   private db = Database.getInstance();
   private retrospectiveTimer: ReturnType<typeof setInterval> | null = null;
   private followingStartupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -61,8 +63,13 @@ export class DynamicTracker {
       const uid = this.account.uid || "unknown";
       const endFetchCycle = fetchCycleDurationSeconds.startTimer({ uid });
       try {
-        await this.checkDynamics();
+        const completed = await this.checkDynamics();
         endFetchCycle();
+        if (!completed) {
+          fetchCyclesTotal.inc({ uid, result: "error" });
+          await sleep(config.application.fetchInterval);
+          continue;
+        }
         fetchCyclesTotal.inc({ uid, result: "success" });
         lastSuccessfulFetchTimestampSeconds.set({ uid }, Date.now() / 1000);
 
@@ -144,7 +151,13 @@ export class DynamicTracker {
     this.pageWatchdog = null;
   }
 
-  private async checkDynamics() {
+  /**
+   * Walk the feed from the saved frontier. Returns false when some videos could
+   * not be checked because their requests got no answer: the frontier then
+   * stays where it was so the next cycle goes over them again.
+   */
+  private async checkDynamics(): Promise<boolean> {
+    this.transportDroppedCount = 0;
     const stateManager = this.account.stateManager;
     const minTimestamp =
       Date.now() / 1000 - config.application.maxHistoryDays * 86400;
@@ -191,9 +204,16 @@ export class DynamicTracker {
     }
     await this.flushRetries();
     this.stopPageWatchdog();
+    if (this.transportDroppedCount > 0) {
+      logger.warn(
+        `[uid=${this.account.uid}] ${this.transportDroppedCount} video(s) could not be reached; keeping the saved position and retrying the cycle in ${config.application.fetchInterval}ms`,
+      );
+      return false;
+    }
     // Only a completed traversal establishes a safe frontier.
     if (maxDynamicId > minDynamicId)
       stateManager.updateLastFeedDynamicId(maxDynamicId);
+    return true;
   }
 
   private async processPage(
@@ -363,7 +383,7 @@ export class DynamicTracker {
     const recovered: VideoData[] = [];
     for (const item of due) {
       this.pendingRetries.delete(item.key);
-      const { video, relatedVideos, failed } =
+      const { video, relatedVideos, failed, transportFailure } =
         await this.detailsService.processVideo(item.workItem.dynamic, {
           pidV2: item.workItem.pidV2,
           cover43: item.workItem.cover43,
@@ -375,6 +395,7 @@ export class DynamicTracker {
           logger.error(
             `[uid=${this.account.uid}] Dropping ${item.key} after ${attempts} retries`,
           );
+          if (transportFailure) this.transportDroppedCount++;
         } else {
           this.pendingRetries.set(item.key, {
             ...item,

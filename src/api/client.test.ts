@@ -3,12 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { AxiosAdapter } from "axios";
+import { type AxiosAdapter, AxiosError } from "axios";
 import { CookieJar } from "tough-cookie";
+import { config } from "../config";
 import { StateManager } from "../core/state";
 import {
   createAccountToViewClient,
   isAccountAuthError,
+  isTransportFailureError,
   missingResourceReason,
   type RequestConfig,
 } from "./client";
@@ -187,4 +189,91 @@ test("missing dynamic content is recognized across error shapes", () => {
     undefined,
   );
   assert.equal(missingResourceReason(null), undefined);
+});
+
+function transportRetryClient() {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-api-transport-"));
+  const state = new StateManager(join(directory, "state.json"));
+  state.updateTicket("test-ticket", Math.floor(Date.now() / 1000) + 7200);
+  const client = createAccountToViewClient(
+    new CookieJar(),
+    join(directory, "cookies.txt"),
+    state,
+    "test-account",
+  );
+  return { client, directory };
+}
+
+const timeout = (request: Parameters<AxiosAdapter>[0]) =>
+  new AxiosError(
+    "timeout of 30000ms exceeded",
+    AxiosError.ECONNABORTED,
+    request,
+  );
+
+test("a request that never gets an answer stops after the configured retries", async () => {
+  const { client, directory } = transportRetryClient();
+  let calls = 0;
+  const adapter: AxiosAdapter = async (request) => {
+    calls++;
+    throw timeout(request);
+  };
+  const originalRetries = config.application.apiRetryTimes;
+  const originalWait = config.application.apiWaitTime;
+  config.application.apiRetryTimes = 3;
+  config.application.apiWaitTime = 0;
+  const originalWarn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+  try {
+    await assert.rejects(
+      client.get("/view/detail", {
+        adapter,
+        params: { bvid: "BV1secret" },
+        headers: { Cookie: "SESSDATA=cookie-secret" },
+      }),
+      (error: unknown) => isTransportFailureError(error),
+    );
+  } finally {
+    console.warn = originalWarn;
+    config.application.apiRetryTimes = originalRetries;
+    config.application.apiWaitTime = originalWait;
+    rmSync(directory, { recursive: true, force: true });
+  }
+
+  assert.equal(calls, 4);
+  const warning = warnings.join("\n");
+  assert.match(warning, /after 3 retries/);
+  assert.match(warning, /\/view\/detail/);
+  assert.match(warning, /timeout of 30000ms exceeded/);
+  assert.doesNotMatch(warning, /cookie-secret|BV1secret/);
+});
+
+test("a retry that succeeds within the limit resolves the call", async () => {
+  const { client, directory } = transportRetryClient();
+  let calls = 0;
+  const adapter: AxiosAdapter = async (request) => {
+    calls++;
+    if (calls < 3) throw timeout(request);
+    return {
+      config: request,
+      data: { code: 0, data: { ok: true } },
+      headers: {},
+      status: 200,
+      statusText: "OK",
+    };
+  };
+  const originalRetries = config.application.apiRetryTimes;
+  const originalWait = config.application.apiWaitTime;
+  config.application.apiRetryTimes = 3;
+  config.application.apiWaitTime = 0;
+  try {
+    const response = await client.get("/view/detail", { adapter });
+    assert.deepEqual(response.data, { code: 0, data: { ok: true } });
+    assert.equal(calls, 3);
+  } finally {
+    config.application.apiRetryTimes = originalRetries;
+    config.application.apiWaitTime = originalWait;
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

@@ -2,6 +2,7 @@ import type { AxiosInstance } from "axios";
 import {
   dynamicDetailClient,
   isAccountAuthError,
+  isTransportFailureError,
   missingResourceReason,
 } from "../api/client";
 import { fetchVideoFullDetail } from "../api/video";
@@ -139,6 +140,8 @@ export class DetailsService {
     video: VideoData | null;
     relatedVideos: RelatedVideoWorkItem[];
     failed?: boolean;
+    /** The failure was a request that never got an answer, not a verdict on the video. */
+    transportFailure?: boolean;
   }> {
     const processingOptions =
       typeof options === "boolean" ? { processRelated: options } : options;
@@ -174,7 +177,12 @@ export class DetailsService {
         dynamic.desc.bvid ||
         String(dynamic.desc.rid ?? dynamic.desc.dynamic_id);
       logger.error(`Error processing video ${label}:`, error);
-      return { video: null, relatedVideos: [], failed: true };
+      return {
+        video: null,
+        relatedVideos: [],
+        failed: true,
+        transportFailure: isTransportFailureError(error),
+      };
     }
   }
 

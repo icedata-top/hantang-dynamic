@@ -201,3 +201,82 @@ test("recovered retries keep the traversal's seen candidates", async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("a traversal that could not reach its videos keeps the frontier and is retried", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-transport-"));
+  const path = join(directory, "state_7.json");
+  const stateManager = new StateManager(path);
+  const client = axios.create({
+    adapter: async (request) => ({
+      data: {
+        code: 0,
+        data: {
+          items: [
+            {
+              id_str: "900",
+              type: "DYNAMIC_TYPE_AV",
+              basic: { rid_str: "4242" },
+              modules: {
+                module_author: {
+                  mid: 7,
+                  name: "author",
+                  pub_ts: String(Math.floor(Date.now() / 1000)),
+                },
+              },
+            },
+          ],
+          offset: "next",
+          has_more: false,
+        },
+      },
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      config: request,
+    }),
+  });
+  const tracker = new DynamicTracker({
+    uid: "7",
+    stateManager,
+    dynamicClient: client,
+  } as AccountContext);
+  let reachable = false;
+  let calls = 0;
+  Reflect.set(tracker, "detailsService", {
+    saveDynamic: async () => {},
+    processVideo: async () => {
+      calls++;
+      return reachable
+        ? { video: null, relatedVideos: [] }
+        : {
+            video: null,
+            relatedVideos: [],
+            failed: true,
+            transportFailure: true,
+          };
+    },
+  });
+  const check = () =>
+    Reflect.apply(
+      Reflect.get(tracker, "checkDynamics"),
+      tracker,
+      [],
+    ) as Promise<boolean>;
+  const originalWait = config.application.apiWaitTime;
+  const originalRetries = config.application.apiRetryTimes;
+  config.application.apiWaitTime = 0;
+  config.application.apiRetryTimes = 2;
+  try {
+    assert.equal(await check(), false);
+    assert.equal(calls, 3);
+    assert.equal(new StateManager(path).lastFeedDynamicId, 0n);
+
+    reachable = true;
+    assert.equal(await check(), true);
+    assert.equal(new StateManager(path).lastFeedDynamicId, 900n);
+  } finally {
+    config.application.apiWaitTime = originalWait;
+    config.application.apiRetryTimes = originalRetries;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

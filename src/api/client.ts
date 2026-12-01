@@ -1,5 +1,6 @@
 import { inspect } from "node:util";
 import axios, {
+  type AxiosError,
   type AxiosInstance,
   type AxiosResponse,
   type InternalAxiosRequestConfig,
@@ -19,7 +20,7 @@ import {
   parseNetscapeCookieFile,
   writeCookieJarToNetscape,
 } from "../utils/cookieFile";
-import { getRandomDelay, retryDelay, sleep } from "../utils/datetime";
+import { getRandomDelay, sleep } from "../utils/datetime";
 import { logger } from "../utils/logger";
 import { notifyWarning } from "../utils/notifier/notifier";
 import { EndpointErrorAlerts } from "./endpointErrors";
@@ -28,6 +29,8 @@ import { buildSignedQuery } from "./signatures/wbiSignature";
 
 export interface RequestConfig extends InternalAxiosRequestConfig {
   noRetry?: boolean;
+  /** Set on re-sent attempts so a failed attempt is not retried again. */
+  transportRetryAttempt?: boolean;
   rawApiErrors?: boolean;
   metadata?: {
     startTime?: number;
@@ -68,6 +71,39 @@ const endpointErrorAlerts = new EndpointErrorAlerts(notifyWarning, () => {
 });
 const state = new StateManager();
 const notifiedAccountAuthFailures = new Set<string>();
+
+/**
+ * A request kept failing without an HTTP answer (timeout, connection error or
+ * HTTP 524) through every allowed retry. Callers can tell it apart from an
+ * answer Bilibili gave, because the video or page was never actually checked.
+ */
+export class TransportFailureError extends Error {
+  readonly status: number | undefined;
+  readonly code: number | undefined;
+  readonly data: unknown;
+
+  constructor(
+    message: string,
+    details: { status?: number; code?: number; data?: unknown },
+  ) {
+    super(message);
+    this.name = "TransportFailureError";
+    this.status = details.status;
+    this.code = details.code;
+    this.data = details.data;
+  }
+}
+
+export function isTransportFailureError(
+  error: unknown,
+): error is TransportFailureError {
+  return error instanceof TransportFailureError;
+}
+
+function isTransportFailure(error: unknown): error is AxiosError {
+  if (!axios.isAxiosError(error)) return false;
+  return !error.response || error.response.status === 524;
+}
 
 export class AccountAuthError extends Error {
   readonly code: number;
@@ -611,16 +647,11 @@ function createClient(
         });
       }
 
-      if (
-        !errorConfig?.noRetry &&
-        (!error.response || error.response.status === 524)
-      ) {
-        recordApiRequest(baseURL, errorConfig?.url, "retry", durationMs);
-        return retryDelay(
-          () => client(error.config),
-          config.application.apiRetryTimes,
-          config.application.apiWaitTime,
-        );
+      if (!errorConfig?.noRetry && isTransportFailure(error)) {
+        // A re-sent attempt hands its failure back to the loop below instead
+        // of starting a new retry cycle of its own.
+        if (errorConfig?.transportRetryAttempt) return Promise.reject(error);
+        return retryTransportFailure(client, error, baseURL, durationMs);
       }
       recordApiRequest(
         baseURL,
@@ -641,6 +672,51 @@ function createClient(
   );
 
   return client;
+}
+
+/**
+ * Re-send a request that got no HTTP answer, at most `apiRetryTimes` times.
+ * After the last failed attempt it rejects with a TransportFailureError.
+ */
+async function retryTransportFailure(
+  client: AxiosInstance,
+  firstError: AxiosError,
+  baseURL: string | undefined,
+  firstDurationMs: number,
+): Promise<AxiosResponse> {
+  const retries = Math.max(0, config.application.apiRetryTimes);
+  const original = firstError.config as RequestConfig | undefined;
+  let lastError = firstError;
+  let durationMs = firstDurationMs;
+  for (let attempt = 1; attempt <= retries && original; attempt++) {
+    recordApiRequest(baseURL, original.url, "retry", durationMs);
+    await sleep(config.application.apiWaitTime);
+    const startedAt = Date.now();
+    try {
+      const attemptConfig: RequestConfig = {
+        ...original,
+        transportRetryAttempt: true,
+      };
+      return await client(attemptConfig);
+    } catch (error) {
+      if (!isTransportFailure(error)) throw error;
+      lastError = error;
+      durationMs = Date.now() - startedAt;
+    }
+  }
+
+  const reason = `${lastError.code ?? "network error"}: ${lastError.message}`;
+  recordApiRequest(baseURL, original?.url, "error", durationMs, reason);
+  logger.warn(
+    `Giving up on ${hostLabel(baseURL)} ${routeLabel(original?.url)} after ${retries} retries: ${reason}`,
+  );
+  return Promise.reject(
+    new TransportFailureError(lastError.message, {
+      status: lastError.response?.status,
+      code: lastError.response?.status,
+      data: lastError.response?.data,
+    }),
+  );
 }
 
 function getCookieString(
