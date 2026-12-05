@@ -519,14 +519,17 @@ function createClient(
               (response.data.message ? `: ${response.data.message}` : ""),
           );
         } else {
-          message =
+          const summary =
             `API Error:\n` +
             `Code: ${response.data.code}\n` +
             (feedPage === undefined ? "" : `Feed page: ${feedPage}\n`) +
-            `baseURL: ${baseURL + response.config.url}\n` +
-            `Config: ${inspectForLog(response.config)}\n` +
-            `Response: ${inspectForLog(response.data || "No message")}`;
-          logger.error(message);
+            `baseURL: ${baseURL + response.config.url}\n`;
+          const answer = `Response: ${inspectForLog(response.data || "No message")}`;
+          message = `${summary}Config: ${inspectForLog(response.config)}\n${answer}`;
+          // The request config holds the Cookie header and cookie jar, so the
+          // error line leaves it out; debug output and notices get everything.
+          logger.error(summary + answer);
+          logger.debug(message);
         }
 
         // A client without a stored login has no account to disable or pause.

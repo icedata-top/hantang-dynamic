@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { type AxiosAdapter, AxiosError } from "axios";
+import axios, { type AxiosAdapter, AxiosError } from "axios";
 import { CookieJar } from "tough-cookie";
 import { config } from "../config";
 import { StateManager } from "../core/state";
+import { logger } from "../utils/logger";
 import {
   createAccountToViewClient,
   isAccountAuthError,
@@ -15,7 +16,7 @@ import {
   type RequestConfig,
 } from "./client";
 
-test("logical API errors are logged before raw rejection", async () => {
+test("logical API errors are logged before raw rejection", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "hantang-api-client-"));
   const state = new StateManager(join(directory, "state.json"));
   state.updateTicket("test-ticket", Math.floor(Date.now() / 1000) + 7200);
@@ -41,6 +42,7 @@ test("logical API errors are logged before raw rejection", async () => {
   const originalConsoleError = console.error;
   const errors: string[] = [];
   console.error = (...args: unknown[]) => errors.push(args.join(" "));
+  const debugLog = t.mock.method(logger, "debug", () => {});
   const requestConfig = {
     adapter,
     headers: { Authorization: "Bearer request-secret" },
@@ -71,13 +73,108 @@ test("logical API errors are logged before raw rejection", async () => {
 
   const diagnostic = errors.join("\n");
   assert.match(diagnostic, /Code: 90001/);
+  assert.match(diagnostic, /baseURL: .*\/toview\/add/);
   assert.match(diagnostic, /Response:/);
-  // Nothing is redacted: operators need the real request and response values.
-  assert.match(diagnostic, /Config:/);
-  assert.match(diagnostic, /request-secret/);
   assert.match(diagnostic, /response-secret/);
   assert.match(diagnostic, /response-token/);
-  assert.doesNotMatch(diagnostic, /\[redacted\]/);
+  // The request config carries credentials, so only the debug level has it.
+  assert.doesNotMatch(diagnostic, /Config:|request-secret/);
+  const debug = debugLog.mock.calls.map((call) => call.arguments[0]).join("\n");
+  assert.match(debug, /Config:/);
+  assert.match(debug, /request-secret/);
+  assert.doesNotMatch(debug, /\[redacted\]/);
+});
+
+test("API error dumps keep cookies out of the normal log but not out of notices", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-api-cookies-"));
+  const state = new StateManager(join(directory, "state.json"));
+  state.updateTicket("test-ticket", Math.floor(Date.now() / 1000) + 7200);
+  const jar = new CookieJar();
+  for (const cookie of ["SESSDATA=jar-session", "bili_jct=jar-csrf"]) {
+    jar.setCookieSync(cookie, "https://api.bilibili.com");
+  }
+  const client = createAccountToViewClient(
+    jar,
+    join(directory, "cookies.txt"),
+    state,
+    "cookie-account",
+  );
+
+  const http = config.notifications.http;
+  const originalHttp = { ...http };
+  const originalAdapter = axios.defaults.adapter;
+  const notices: string[] = [];
+  Object.assign(http, {
+    enabled: true,
+    endpoints: [
+      {
+        url: "https://notice.example.test",
+        method: "POST",
+        body: "{{message}}",
+      },
+    ],
+  });
+  axios.defaults.adapter = async (request) => {
+    notices.push(String(request.data));
+    return {
+      config: request,
+      data: {},
+      headers: {},
+      status: 200,
+      statusText: "OK",
+    };
+  };
+  t.after(() => {
+    Object.assign(http, originalHttp);
+    axios.defaults.adapter = originalAdapter;
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const normal: string[] = [];
+  for (const method of ["log", "warn", "error"] as const) {
+    t.mock.method(console, method, (...args: unknown[]) => {
+      normal.push(args.join(" "));
+    });
+  }
+  const debugLog = t.mock.method(logger, "debug", () => {});
+  const cookies = /SESSDATA|bili_jct|jar-session|jar-csrf|header-session/;
+
+  for (const code of [90001, -352]) {
+    normal.length = 0;
+    notices.length = 0;
+    debugLog.mock.resetCalls();
+    const requestConfig = {
+      adapter: (async (request) => ({
+        config: request,
+        data: { code, message: "refused" },
+        headers: {},
+        status: 200,
+        statusText: "OK",
+      })) satisfies AxiosAdapter,
+      headers: { Cookie: "SESSDATA=header-session" },
+      metadata: { feedPage: 3 },
+    };
+    await assert.rejects(client.get("/list", requestConfig));
+
+    const output = normal.join("\n");
+    assert.match(output, new RegExp(`Code: ${code}\n`));
+    assert.match(output, /Feed page: 3\n/);
+    assert.match(output, /baseURL: .*\/toview\/list\n/);
+    assert.match(output, /Response: .*refused/s);
+    assert.doesNotMatch(output, cookies);
+    assert.doesNotMatch(output, /Config:/);
+
+    const dump = debugLog.mock.calls
+      .map((call) => String(call.arguments[0]))
+      .find((line) => line.startsWith("API Error:"));
+    assert.ok(dump);
+    for (const value of ["jar-session", "jar-csrf", "header-session"]) {
+      assert.ok(dump.includes(value), `debug dump lacks ${value}`);
+    }
+    assert.match(dump, /Config:/);
+    // -352 sends its own account notice instead of the dump.
+    if (code === 90001) assert.deepEqual(notices, [dump]);
+  }
 });
 
 test("caller-handled business codes are not logged as errors", async () => {
