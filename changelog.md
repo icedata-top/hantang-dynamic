@@ -1,5 +1,36 @@
 # Changelog
 
+## 5.10.3
+
+Keeps tracking and subtitle fetching able to recover when requests go
+unanswered or Bilibili's risk control refuses them, and keeps cookies out of the
+API error log.
+
+- Re-sends a request that gets no HTTP answer (timeout, connection error, HTTP
+  524) at most `api_retry_times` times, then logs a warning and fails it.
+  Previously a proxy outage left calls retrying silently forever. A fetch cycle
+  that dropped videos this way keeps the saved feed position and walks the feed
+  again.
+- No longer repeats a video detail lookup directly with the logged-in client
+  when the API proxy gives no answer. HTTP error answers from the proxy still
+  fall back to the direct request.
+- When risk control (`-352`) refuses a tracker, pauses it for 4 hours, then 24
+  hours between further retries until a run succeeds, instead of stopping it. A
+  logged-out or expired account still stops its tracker.
+- Pauses a subtitle account refused by risk control on the same schedule instead
+  of disabling it, and retries the job with the next available account. While no
+  account is available, pending jobs are left alone rather than marked failed.
+- Looks up the original of a forwarded post through `dynamic_proxy_url`, or
+  `api_proxy_url` when that is unset, with the current cookies of the account
+  whose tracker found it. A refusal (`-352`, `-101` or `4100000`) pauses only
+  these lookups, for 4 hours and then 24 hours per further refusal until one
+  succeeds; trackers keep running and leave those forwards unresolved.
+- Leaves the request config, including cookies, out of the error-level log line
+  for an unexpected API code. Debug output and notifications still contain it,
+  so treat them as sensitive.
+- Refreshes locked dependencies within their existing ranges, including axios
+  1.21.1, nodemailer 10.6.1 and tough-cookie 6.1.0.
+
 ## 5.10.2
 
 Stops minute sampling from requesting deleted videos forever and puts videos
