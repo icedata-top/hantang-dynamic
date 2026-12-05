@@ -59,6 +59,7 @@ export class DynamicTracker {
     this.dynamicsService = new DynamicsService(account);
     this.detailsService = new DetailsService({
       webInterfaceClient: account.webInterfaceClient,
+      lookupCookieJar: account.cookieJar,
     });
   }
 

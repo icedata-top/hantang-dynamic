@@ -529,6 +529,23 @@ function createClient(
           logger.error(message);
         }
 
+        // A client without a stored login has no account to disable or pause.
+        // When the caller handles an account-auth code itself, hand it the code.
+        if (
+          skipCookie &&
+          expectedCode &&
+          (response.data.code === ApiErrorCode.NotLoggedIn ||
+            response.data.code === ApiErrorCode.CookieExpired ||
+            response.data.code === ApiErrorCode.RiskControlFailed)
+        ) {
+          return Promise.reject({
+            message: `API Error: code ${response.data.code}`,
+            status: response.status,
+            code: response.data.code,
+            data: response.data,
+          });
+        }
+
         if (response.data.code === ApiErrorCode.NotLoggedIn) {
           if (skipCookie) {
             return Promise.reject(
@@ -834,11 +851,18 @@ export const dynamicClient = createClient(
   "https://api.bilibili.com/x/polymer/web-dynamic/v1",
 );
 
+/**
+ * Looks up the original of a forwarded dynamic, through the proxy when one is
+ * configured. It holds no login of its own: each request carries the Cookie
+ * header of the account that asks, and response cookies are never stored.
+ */
 export const dynamicDetailClient = createClient(
-  config.bilibili.dynamicProxyUrl
-    ? `${config.bilibili.dynamicProxyUrl}/x/polymer/web-dynamic/v1`
-    : "https://api.bilibili.com/x/polymer/web-dynamic/v1",
-  !!config.bilibili.dynamicProxyUrl,
+  `${
+    config.bilibili.dynamicProxyUrl ||
+    config.bilibili.apiProxyUrl ||
+    "https://api.bilibili.com"
+  }/x/polymer/web-dynamic/v1`,
+  true,
 );
 
 export const webInterfaceClient = createClient(

@@ -1,9 +1,11 @@
 import type { AxiosInstance } from "axios";
+import type { CookieJar } from "tough-cookie";
 import {
   dynamicDetailClient,
   isAccountAuthError,
   isTransportFailureError,
   missingResourceReason,
+  type RequestConfig,
 } from "../api/client";
 import { fetchVideoFullDetail } from "../api/video";
 import { config } from "../config";
@@ -46,6 +48,25 @@ const MAX_POSTGRES_INTEGER = 2_147_483_647;
  * the lifetime of the process and skip them on later polls.
  */
 const unresolvableForwards = new Set<string>();
+
+/**
+ * Codes with which bilibili refuses the login sent with a forward lookup:
+ * not logged in, cookie expired, risk control.
+ */
+const FORWARD_LOOKUP_REFUSED_CODES = [-101, 4100000, -352];
+/** Address whose cookies the lookup sends; the proxy forwards them as is. */
+const FORWARD_LOOKUP_COOKIE_URL =
+  "https://api.bilibili.com/x/polymer/web-dynamic/v1/detail";
+/** First pause of forward lookups after bilibili refuses one. */
+const FORWARD_LOOKUP_FIRST_PAUSE_MS = 4 * 3600 * 1000;
+/** Pause after each further refusal until a lookup succeeds again. */
+const FORWARD_LOOKUP_REPEAT_PAUSE_MS = 24 * 3600 * 1000;
+
+/**
+ * Forward lookups are paused for the whole process after a refusal, whichever
+ * account sent it; trackers keep running and leave those forwards unresolved.
+ */
+const forwardLookupPause = { until: 0, refusals: 0 };
 
 function validPidV2(value: unknown): value is number {
   return (
@@ -122,11 +143,19 @@ export class DetailsService {
   private rateLimiter: RateLimiter;
   private db: Database;
   private webInterfaceClient?: AxiosInstance;
+  private lookupCookieJar?: CookieJar | null;
 
-  constructor(options: { webInterfaceClient?: AxiosInstance } = {}) {
+  constructor(
+    options: {
+      webInterfaceClient?: AxiosInstance;
+      /** Logged-in account whose current cookies forward lookups send. */
+      lookupCookieJar?: CookieJar | null;
+    } = {},
+  ) {
     this.db = Database.getInstance();
     this.rateLimiter = sharedApiRateLimiter;
     this.webInterfaceClient = options.webInterfaceClient;
+    this.lookupCookieJar = options.lookupCookieJar;
   }
 
   /**
@@ -348,23 +377,54 @@ export class DetailsService {
       // detail call instead of failing it on every poll.
       if (unresolvableForwards.has(dynamicId)) return "";
 
+      if (forwardLookupPause.until > Date.now()) {
+        logger.warn(
+          `Forward lookups are paused until ${new Date(forwardLookupPause.until).toISOString()}; leaving forward ${dynamicId} unresolved.`,
+        );
+        return "";
+      }
+
       let payload: {
         code: number;
         message?: string;
         data?: { item?: BiliDynamicItem };
       };
       try {
+        const requestConfig = {
+          params: { id: requestId },
+          headers: this.lookupCookieJar
+            ? {
+                Cookie: this.lookupCookieJar.getCookieStringSync(
+                  FORWARD_LOOKUP_COOKIE_URL,
+                ),
+              }
+            : {},
+        } as RequestConfig;
+        requestConfig.metadata = {
+          expectedApiCodes: FORWARD_LOOKUP_REFUSED_CODES,
+        };
         const response = await dynamicDetailClient.get<typeof payload>(
           "/detail",
-          { params: { id: requestId } },
+          requestConfig,
         );
         payload = response.data;
       } catch (error) {
         const missing = missingResourceReason(error);
-        if (!missing) throw error;
-        this.markForwardUnresolvable(dynamic, missing);
-        return "";
+        if (missing) {
+          this.markForwardUnresolvable(dynamic, missing);
+          return "";
+        }
+        const code = (error as { code?: unknown } | null)?.code;
+        if (
+          typeof code === "number" &&
+          FORWARD_LOOKUP_REFUSED_CODES.includes(code)
+        ) {
+          this.pauseForwardLookups(dynamicId, code);
+          return "";
+        }
+        throw error;
       }
+      forwardLookupPause.refusals = 0;
 
       if (payload.code !== 0) {
         const missing = missingResourceReason({ message: payload.message });
@@ -387,6 +447,30 @@ export class DetailsService {
     }
 
     return "";
+  }
+
+  /**
+   * Pause forward lookups after bilibili refused one: 4 h the first time, then
+   * 24 h per further refusal until a lookup succeeds. Lookups already in flight
+   * when the pause starts do not extend it.
+   */
+  private pauseForwardLookups(dynamicId: string, code: number) {
+    if (forwardLookupPause.until > Date.now()) {
+      logger.warn(
+        `Forward lookup for ${dynamicId} refused with code ${code} while lookups are paused until ${new Date(forwardLookupPause.until).toISOString()}; leaving it unresolved.`,
+      );
+      return;
+    }
+    const pauseMs =
+      forwardLookupPause.refusals === 0
+        ? FORWARD_LOOKUP_FIRST_PAUSE_MS
+        : FORWARD_LOOKUP_REPEAT_PAUSE_MS;
+    forwardLookupPause.refusals++;
+    forwardLookupPause.until = Date.now() + pauseMs;
+    logger.warn(
+      `Forward lookup for ${dynamicId} refused with code ${code}; pausing forward lookups for ` +
+        `${pauseMs / 3600_000}h until ${new Date(forwardLookupPause.until).toISOString()}. Trackers keep running.`,
+    );
   }
 
   /**
