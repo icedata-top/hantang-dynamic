@@ -1,2 +1,4 @@
 allowBuilds:
   esbuild: true
+overrides:
+  tar: ^8.1.5
