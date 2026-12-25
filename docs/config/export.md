@@ -39,10 +39,10 @@ restart or an error, and a failed MySQL write.
 - A video is written when it passed the filter, is not marked deleted and its
   `aid` is absent from the PostgreSQL table `video_static`. Existing MySQL rows
   are never changed.
-- Only videos first stored between 30 days and 2 hours ago are considered, and
+- Only videos first stored between 7 days and 2 hours ago are considered, and
   one pass writes at most 2,000, oldest first. The rest follow in later passes.
 - `--repair` can make an old video pass the filter. It is picked up only if it
-  was first stored within those 30 days.
+  was first stored within those 7 days.
 
 The catch-up relies on the hourly `sync_video_static_from_mysql` job, which
 copies the MySQL table into `video_static`. Without that job, already exported

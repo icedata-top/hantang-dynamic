@@ -9,7 +9,7 @@
   Videos already stored are not re-evaluated.
 - Exports videos that passed the filter but never reached the MySQL table.
   Every hour and at startup, the service writes up to 2,000 such videos stored
-  between 30 days and 2 hours ago. Previously a video was lost to the export
+  between 7 days and 2 hours ago. Previously a video was lost to the export
   when it came from the recommendation refresh or the retrospective scan, when a
   restart or an error interrupted its page, or when the MySQL write failed.
 - Closes the MySQL connection when an export fails, and gives up on a statement

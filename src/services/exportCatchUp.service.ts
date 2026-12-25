@@ -4,7 +4,7 @@ import { logger } from "../utils/logger";
 
 const INTERVAL_MS = 3600_000;
 /** Videos stored longer ago than this are left alone. */
-const MAX_AGE_MS = 30 * 86400_000;
+const MAX_AGE_MS = 7 * 86400_000;
 /**
  * Newer videos may still be on their way through a tracker, or exported but not
  * yet in the hourly copy of the MySQL table that they are compared with.

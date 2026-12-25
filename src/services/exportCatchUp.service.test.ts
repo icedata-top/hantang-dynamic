@@ -302,9 +302,10 @@ test("rejected, deleted, already exported, very recent and old videos are not ex
   await store(4);
   await tables.run("INSERT INTO video_static VALUES (4)");
   await store(5, { ageMs: HOUR });
-  await store(6, { ageMs: 31 * 24 * HOUR });
+  await store(6, { ageMs: 7 * 24 * HOUR + HOUR });
+  await store(7, { ageMs: 7 * 24 * HOUR - HOUR });
   await exportMissedVideos(db);
-  assert.deepEqual([...mysqlAids], ["1"]);
+  assert.deepEqual([...mysqlAids], ["7", "1"]);
 });
 
 test("one pass writes at most 2,000 videos and the next one continues", async () => {
