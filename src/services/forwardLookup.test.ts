@@ -187,6 +187,36 @@ test("a lookup that gets no answer is still a transport failure", async (t) => {
   }
 });
 
+test("a resolved forward whose post the database cannot save fails", async (t) => {
+  const m = await load();
+  offline(t, m);
+  const { toDynamicCard } = await import("./dynamicCard");
+  t.mock.method(console, "error", () => {});
+  t.mock.method(m.db, "saveDynamic", async () => {
+    throw Object.assign(new Error("disk full"), { code: "53100" });
+  });
+  const originalAdapter = m.dynamicDetailClient.defaults.adapter;
+  m.dynamicDetailClient.defaults.adapter = async (request) =>
+    answer(request, {
+      code: 0,
+      data: { item: feedItem(request.params.id, "DYNAMIC_TYPE_AV", "BV1x") },
+    });
+  const service = new m.DetailsService({ lookupCookieJar: new CookieJar() });
+  const processed = t.mock.method(service, "processVideoById", async () => ({
+    video: null,
+    relatedVideos: [],
+  }));
+  try {
+    const card = toDynamicCard(forwardItem("1401", "1402"));
+    assert.ok(card);
+    const result = await service.processVideo(card);
+    assert.equal(result.databaseFailure, true);
+    assert.equal(processed.mock.callCount(), 0);
+  } finally {
+    m.dynamicDetailClient.defaults.adapter = originalAdapter;
+  }
+});
+
 test("a refused forward lookup pauses only lookups, never the tracker", async (t) => {
   const m = await load();
   offline(t, m);

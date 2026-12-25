@@ -23,7 +23,7 @@ import { sharedApiRateLimiter } from "../utils/apiRateLimiter";
 import { filterVideo } from "../utils/filter";
 import { logger } from "../utils/logger";
 import type { RateLimiter } from "../utils/rateLimiter";
-import { retryTransient } from "../utils/retry";
+import { isDatabaseFailure, retryTransient } from "../utils/retry";
 import { toDynamicCard } from "./dynamicCard";
 
 interface VideoProcessingOptions {
@@ -171,6 +171,8 @@ export class DetailsService {
     failed?: boolean;
     /** The failure was a request that never got an answer, not a verdict on the video. */
     transportFailure?: boolean;
+    /** The database failed, so the video may well be stored later. */
+    databaseFailure?: boolean;
   }> {
     const processingOptions =
       typeof options === "boolean" ? { processRelated: options } : options;
@@ -206,11 +208,13 @@ export class DetailsService {
         dynamic.desc.bvid ||
         String(dynamic.desc.rid ?? dynamic.desc.dynamic_id);
       logger.error(`Error processing video ${label}:`, error);
+      const transportFailure = isTransportFailureError(error);
       return {
         video: null,
         relatedVideos: [],
         failed: true,
-        transportFailure: isTransportFailureError(error),
+        transportFailure,
+        databaseFailure: !transportFailure && isDatabaseFailure(error),
       };
     }
   }
@@ -784,11 +788,15 @@ export class DetailsService {
    * Parse a BiliDynamicCard and save its content to the dynamics table.
    * For type=1 (forward), pass `resolvedBvid` once it has been resolved from the original
    * so that the entry also acts as a forward→bvid cache.
+   *
+   * Returns false when the database failed, so that a later attempt can still
+   * save the post; with `resolvedBvid` that failure is thrown instead, to fail
+   * the forward being processed. A post that can never be saved is only logged.
    */
   async saveDynamic(
     dynamic: BiliDynamicCard,
     resolvedBvid?: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       let card: Record<string, unknown> | undefined;
 
@@ -872,7 +880,12 @@ export class DetailsService {
       await this.db.saveDynamic(data);
     } catch (error) {
       logger.error(`Failed to save dynamic ${dynamic.desc.dynamic_id}:`, error);
+      if (isDatabaseFailure(error)) {
+        if (resolvedBvid) throw error;
+        return false;
+      }
     }
+    return true;
   }
 
   private convertRelatedToDynamics(

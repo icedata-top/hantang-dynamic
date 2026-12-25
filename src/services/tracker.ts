@@ -42,6 +42,8 @@ export class DynamicTracker {
   private pendingRetries = new Map<string, PendingRetry>();
   /** Videos given up on in this traversal because their requests got no answer. */
   private transportDroppedCount = 0;
+  /** Videos given up on in this traversal because the database failed. */
+  private databaseDroppedCount = 0;
   private db = Database.getInstance();
   private retrospectiveTimer: ReturnType<typeof setInterval> | null = null;
   private followingStartupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -227,11 +229,14 @@ export class DynamicTracker {
 
   /**
    * Walk the feed from the saved frontier. Returns false when some videos could
-   * not be checked because their requests got no answer: the frontier then
-   * stays where it was so the next cycle goes over them again.
+   * not be checked because their requests got no answer, or videos or posts
+   * could not be stored because the database failed: the frontier then stays
+   * where it was so the next cycle goes over them again.
    */
   private async checkDynamics(): Promise<boolean> {
     this.transportDroppedCount = 0;
+    this.databaseDroppedCount = 0;
+    let unsavedPostCount = 0;
     const stateManager = this.account.stateManager;
     const minTimestamp =
       Date.now() / 1000 - config.application.maxHistoryDays * 86400;
@@ -259,9 +264,10 @@ export class DynamicTracker {
           type: String(card.desc.type),
         });
       }
-      await Promise.all(
+      const saved = await Promise.all(
         cards.map((card) => this.detailsService.saveDynamic(card)),
       );
+      unsavedPostCount += saved.filter((ok) => ok === false).length;
       const processedVideos = await this.processPage(
         cards.filter((card) => card.desc.type === 8 || card.desc.type === 1),
       );
@@ -278,9 +284,17 @@ export class DynamicTracker {
     }
     await this.flushRetries();
     this.stopPageWatchdog();
-    if (this.transportDroppedCount > 0) {
+    const failures = [
+      this.transportDroppedCount > 0 &&
+        `${this.transportDroppedCount} video(s) could not be reached`,
+      this.databaseDroppedCount > 0 &&
+        `${this.databaseDroppedCount} video(s) failed on the database`,
+      unsavedPostCount > 0 &&
+        `${unsavedPostCount} post(s) could not be saved to the database`,
+    ].filter(Boolean);
+    if (failures.length > 0) {
       logger.warn(
-        `[uid=${this.account.uid}] ${this.transportDroppedCount} video(s) could not be reached; keeping the saved position and retrying the cycle in ${config.application.fetchInterval}ms`,
+        `[uid=${this.account.uid}] ${failures.join(", ")}; keeping the saved position and retrying the cycle in ${config.application.fetchInterval}ms`,
       );
       return false;
     }
@@ -457,12 +471,17 @@ export class DynamicTracker {
     const recovered: VideoData[] = [];
     for (const item of due) {
       this.pendingRetries.delete(item.key);
-      const { video, relatedVideos, failed, transportFailure } =
-        await this.detailsService.processVideo(item.workItem.dynamic, {
-          pidV2: item.workItem.pidV2,
-          cover43: item.workItem.cover43,
-          processRelated: item.processRelated,
-        });
+      const {
+        video,
+        relatedVideos,
+        failed,
+        transportFailure,
+        databaseFailure,
+      } = await this.detailsService.processVideo(item.workItem.dynamic, {
+        pidV2: item.workItem.pidV2,
+        cover43: item.workItem.cover43,
+        processRelated: item.processRelated,
+      });
       if (failed) {
         const attempts = item.attempts + 1;
         if (attempts >= config.application.apiRetryTimes) {
@@ -470,6 +489,7 @@ export class DynamicTracker {
             `[uid=${this.account.uid}] Dropping ${item.key} after ${attempts} retries`,
           );
           if (transportFailure) this.transportDroppedCount++;
+          if (databaseFailure) this.databaseDroppedCount++;
         } else {
           this.pendingRetries.set(item.key, {
             ...item,
