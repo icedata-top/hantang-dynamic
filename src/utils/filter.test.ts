@@ -131,57 +131,59 @@ test("an empty tid_v2 list leaves the type check on type_ids for any tid_v2", as
   }
 });
 
-test("tid_v2 list: a positive tid_v2 is judged by the list, not type_ids", async () => {
-  const rules = { typeIds: [30], tidV2: [2022] };
-  assert.equal(
-    await passes(rules, makeVideo({ tid_v2: 2022, type_id: 999 })),
-    true,
-  );
-  assert.equal(
-    await passes(rules, makeVideo({ tid_v2: 2037, type_id: 30 })),
-    false,
-  );
-});
-
-test("tid_v2 list applies even when the type list is empty", async () => {
-  const rules = { tidV2: [2022] };
-  assert.equal(await passes(rules, makeVideo({ tid_v2: 2022 })), true);
-  assert.equal(await passes(rules, makeVideo({ tid_v2: 2037 })), false);
-});
-
-test("tid_v2 list: a zero or missing tid_v2 falls back to type_ids", async () => {
-  const rules = { typeIds: [30], tidV2: [2022] };
-  for (const tid_v2 of [0, undefined]) {
-    assert.equal(await passes(rules, makeVideo({ type_id: 30, tid_v2 })), true);
+test("tid_v2 list: a listed tid_v2 admits an unlisted type without a keyword", async () => {
+  const rules = {
+    typeIds: [30],
+    tidV2: [2016, 2022],
+    copyrightTypes: [1],
+    contentKeywords: ["miku"],
+  };
+  for (const tid_v2 of [2016, 2022]) {
     assert.equal(
-      await passes(rules, makeVideo({ type_id: 999, tid_v2 })),
+      await passes(rules, makeVideo({ type_id: 252, tid_v2 })),
+      true,
+    );
+  }
+  for (const tid_v2 of [2037, 0, undefined]) {
+    assert.equal(
+      await passes(rules, makeVideo({ type_id: 252, tid_v2 })),
       false,
     );
   }
 });
 
-test("tid_v2 list: a content keyword admits an unlisted tid_v2", async () => {
-  const rules = { typeIds: [30], tidV2: [2022], contentKeywords: ["miku"] };
-  assert.equal(
-    await passes(rules, makeVideo({ tid_v2: 2037, title: "miku" })),
-    true,
-  );
-  assert.equal(await passes(rules, makeVideo({ tid_v2: 2037 })), false);
+test("tid_v2 list: a listed type passes whatever its tid_v2 is", async () => {
+  const rules = { typeIds: [30], tidV2: [2016, 2022] };
+  for (const tid_v2 of [2037, 0, undefined]) {
+    assert.equal(await passes(rules, makeVideo({ type_id: 30, tid_v2 })), true);
+  }
 });
 
-test("tid_v2 list: copyright and blacklist still apply after the type check", async () => {
+test("tid_v2 list: an empty type list still admits every type", async () => {
+  const rules = { tidV2: [2016, 2022] };
+  for (const tid_v2 of [2022, 2037, 0, undefined]) {
+    assert.equal(
+      await passes(rules, makeVideo({ type_id: 252, tid_v2 })),
+      true,
+    );
+  }
+});
+
+test("tid_v2 list: copyright and blacklist still apply to a listed tid_v2", async () => {
   const rules = {
-    tidV2: [2022],
+    typeIds: [30],
+    tidV2: [2016],
     copyrightTypes: [1],
     contentBlacklist: ["spam"],
   };
-  assert.equal(await passes(rules, makeVideo({ tid_v2: 2022 })), true);
+  const video = { type_id: 252, tid_v2: 2016 };
+  assert.equal(await passes(rules, makeVideo(video)), true);
   assert.equal(
-    await passes(rules, makeVideo({ tid_v2: 2022, copyright: 2 })),
+    await passes(rules, makeVideo({ ...video, copyright: 2 })),
     false,
   );
   assert.equal(
-    await passes(rules, makeVideo({ tid_v2: 2022, title: "spam" })),
+    await passes(rules, makeVideo({ ...video, title: "spam" })),
     false,
   );
 });

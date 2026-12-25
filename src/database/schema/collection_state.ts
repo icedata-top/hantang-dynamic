@@ -1447,6 +1447,9 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
       RETURN NULL;
     END;
     $$ LANGUAGE plpgsql
+    -- The nightly pg_cron sync inserts into video_daily with the default
+    -- search_path, so pin the schema the helper functions live in.
+    SET search_path FROM CURRENT
   `);
 
   await pool.query(`

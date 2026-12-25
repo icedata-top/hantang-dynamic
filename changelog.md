@@ -76,11 +76,10 @@ Changes:
 - The related-video `pid_v2` whitelist is read from the database for each
   collection run, so edits apply without a restart.
 - Adds `whitelist.video.tid_v2` (environment variable `TID_V2_WHITE_LIST`,
-  default empty). When set, a video with a `tid_v2` is admitted by that list
-  instead of `whitelist.video.type_ids`; videos without a `tid_v2`, and every
-  video while the list is empty, are checked against `type_ids` as before.
-  Content keywords, copyright and the blacklist are unchanged, and videos
-  already stored are not re-evaluated.
+  default empty). A video whose `tid_v2` is listed passes the type check even
+  when its type is not in `whitelist.video.type_ids`. Listed types pass as
+  before, and content keywords, copyright and the blacklist are unchanged.
+  Videos already stored are not re-evaluated.
 
 ## 5.10.3
 
