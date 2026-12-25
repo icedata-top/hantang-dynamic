@@ -45,6 +45,7 @@ are comma-separated. Empty TOML arrays explicitly disable a list.
 ```toml
 [whitelist.video]
 type_ids = []
+tid_v2 = []
 copyright_types = []
 content_keywords = []
 
@@ -55,15 +56,24 @@ pid_v2 = []
 | TOML key | Environment variable | Default | Effect |
 | --- | --- | --- | --- |
 | `whitelist.video.type_ids` | `TYPE_ID_WHITE_LIST` | `[]` | Video types admitted by the type check. |
+| `whitelist.video.tid_v2` | `TID_V2_WHITE_LIST` | `[]` | `tid_v2` values the type check also admits, besides `type_ids`. |
 | `whitelist.video.copyright_types` | `COPYRIGHT_WHITE_LIST` | `[]` | Copyright types admitted by the copyright check. |
 | `whitelist.video.content_keywords` | `CONTENT_WHITE_LIST` | `[]` | Keywords that bypass the type and copyright checks. Blank keywords are invalid. |
 | `whitelist.recommendation.pid_v2` | `UPDATE_INFO_PID_V2_WHITELIST` | `[]` | Related videos admitted by recommendation collection and `--update-info`. |
 
 An empty video type or copyright list disables that check. A matching content
 keyword bypasses those checks, while `processing.filtering.content_blacklist`
-still excludes matching videos. Recommendation admission requires a listed
-`pid_v2`; `--update-info --pid-v2-whitelist` overrides the configured list for
-that run.
+still excludes matching videos.
+
+The type check passes a video when its type is in `type_ids` or its `tid_v2` is
+in `whitelist.video.tid_v2`. The `tid_v2` list only adds videos: it never
+rejects a listed type, and it has no effect while `type_ids` is empty. Copyright
+and blacklist checks still apply to the videos it adds. The filter runs when a
+video is stored or fully refetched; changing the list does not re-evaluate
+videos already stored.
+
+Recommendation admission requires a listed `pid_v2`;
+`--update-info --pid-v2-whitelist` overrides the configured list for that run.
 
 On startup, the app automatically moves these former TOML keys in `config.toml`
 to their current locations:

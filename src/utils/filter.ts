@@ -15,7 +15,12 @@ export const filterVideo = async (
     Array.isArray(config.whitelist.video.typeIds) &&
     config.whitelist.video.typeIds.length > 0
   ) {
-    if (!config.whitelist.video.typeIds.includes(videoData.type_id)) {
+    // A listed tid_v2 also admits the video; the list never restricts.
+    if (
+      !config.whitelist.video.typeIds.includes(videoData.type_id) &&
+      (videoData.tid_v2 === undefined ||
+        !config.whitelist.video.tidV2.includes(videoData.tid_v2))
+    ) {
       let inwhite = false;
       if (
         Array.isArray(config.whitelist.video.contentKeywords) &&

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Adds `whitelist.video.tid_v2` (environment variable `TID_V2_WHITE_LIST`,
+  default empty). A video whose `tid_v2` is listed passes the type check even
+  when its type is not in `whitelist.video.type_ids`. Listed types pass as
+  before, and content keywords, copyright and the blacklist are unchanged.
+  Videos already stored are not re-evaluated.
+
 ## 5.10.3
 
 Keeps tracking and subtitle fetching able to recover when requests go

@@ -29,6 +29,7 @@ export const legacyWhitelistPaths = [
 export const whitelistSchema = z.object({
   video: z.object({
     typeIds: numberList.default([]),
+    tidV2: numberList.default([]),
     copyrightTypes: numberList.default([]),
     contentKeywords: z.array(z.string().trim().min(1)).default([]),
   }),
@@ -78,6 +79,13 @@ export function createWhitelistConfig(
         getConfigValue(
           ["whitelist", "video", "type_ids"],
           "TYPE_ID_WHITE_LIST",
+          [],
+        ),
+      ),
+      tidV2: numberListValue(
+        getConfigValue(
+          ["whitelist", "video", "tid_v2"],
+          "TID_V2_WHITE_LIST",
           [],
         ),
       ),

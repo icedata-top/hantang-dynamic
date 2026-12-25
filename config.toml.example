@@ -111,6 +111,7 @@ content_blacklist = []         # Array of content blacklist keywords
 
 [whitelist.video]
 type_ids = []                  # Video type IDs to include (e.g., [28, 30, 130])
+# tid_v2 = [2016, 2022]        # tid_v2 values the type check also admits, besides type_ids; env: TID_V2_WHITE_LIST
 copyright_types = []          # Copyright types to include (1: Original, 2: Repost)
 content_keywords = []         # Keywords that bypass type and copyright checks
 
