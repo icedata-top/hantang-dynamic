@@ -12,6 +12,9 @@
   between 7 days and 2 hours ago. Previously a video was lost to the export
   when it came from the recommendation refresh or the retrospective scan, when a
   restart or an error interrupted its page, or when the MySQL write failed.
+  This catch-up leaves out videos whose title, tags, description and type show no
+  sign of vocal synthesis; uncertain ones are written. The export right after
+  storing is unchanged.
 - Closes the MySQL connection when an export fails, and gives up on a statement
   that gets no answer within 60 seconds instead of blocking the tracker.
 

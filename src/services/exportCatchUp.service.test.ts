@@ -92,27 +92,36 @@ afterEach(() => {
 
 async function store(
   aid: number,
-  { passed = true, deleted = false, ageMs = 3 * HOUR } = {},
+  {
+    passed = true,
+    deleted = false,
+    ageMs = 3 * HOUR,
+    title = "初音ミク",
+    description = "",
+  } = {},
 ) {
   await tables.run(
     `INSERT INTO processed_videos
-     VALUES ($1, $2, 1, 'title', '', '', '', 3, 7, $3, $4, $5::timestamptz)`,
+     VALUES ($1, $2, 1, $6, $7, '', '', 3, 7, $3, $4, $5::timestamptz)`,
     [
       aid,
       `BV${aid}`,
       passed,
       deleted,
       new Date(Date.now() - ageMs).toISOString(),
+      title,
+      description,
     ],
   );
 }
 
-/** What the hourly database job does. */
-async function copyMysqlToVideoStatic() {
+/** Store many videos in one transaction, so with the same `created_at`. */
+async function storeMany(aids: { from: number; to: number }, title: string) {
   await tables.run(
-    `INSERT INTO video_static
-     SELECT unnest(string_split($1, ',')::bigint[]) ON CONFLICT DO NOTHING`,
-    [[...mysqlAids].join(",")],
+    `INSERT INTO processed_videos
+     SELECT i, 'BV' || i, 1, $3, '', '', '', 3, 7, true, NULL, $4::timestamptz
+     FROM range($1::bigint, $2::bigint) AS t(i)`,
+    [aids.from, aids.to, title, new Date(Date.now() - 24 * HOUR).toISOString()],
   );
 }
 
@@ -308,19 +317,75 @@ test("rejected, deleted, already exported, very recent and old videos are not ex
   assert.deepEqual([...mysqlAids], ["7", "1"]);
 });
 
-test("one pass writes at most 2,000 videos and the next one continues", async () => {
-  await tables.run(
-    `INSERT INTO processed_videos
-     SELECT i, 'BV' || i, 1, 'title', '', '', '', 3, 7, true, NULL,
-            $1::timestamptz + to_seconds(i)
-     FROM range(2001) AS t(i)`,
-    [new Date(Date.now() - 24 * HOUR).toISOString()],
-  );
+test("videos about vocal synthesis and uncertain ones are exported, others are not", async () => {
+  await store(1, { title: "【洛天依】原创曲" });
+  await store(2, { title: "乐队翻唱", description: "原曲：n-buna" });
+  await store(3, { title: "乐队翻唱" });
   await exportMissedVideos(db);
-  assert.equal(mysqlAids.size, 2000);
-  assert.equal(mysqlAids.has("2000"), false);
+  assert.deepEqual([...mysqlAids].sort(), ["1", "2"]);
+});
 
-  await copyMysqlToVideoStatic();
-  await exportMissedVideos(db);
+test("one pass writes at most 2,000 videos and the next one continues", async () => {
+  await storeMany({ from: 1, to: 2002 }, "初音ミク");
+  const position = await exportMissedVideos(db);
+  assert.equal(mysqlAids.size, 2000);
+  assert.equal(mysqlAids.has("2001"), false);
+
+  await exportMissedVideos(db, position);
   assert.equal(mysqlAids.size, 2001);
+});
+
+test("a pass whose write failed is repeated from the same video", async () => {
+  await storeMany({ from: 1, to: 4002 }, "初音ミク");
+  let position = await exportMissedVideos(db);
+  mysqlDown = true;
+  position = await exportMissedVideos(db, position);
+  mysqlDown = false;
+  await exportMissedVideos(db, position);
+  assert.equal(mysqlAids.size, 4000);
+  assert.equal(mysqlAids.has("4001"), false);
+});
+
+test("many rejected videos neither make a pass unbounded nor hold back later ones", async () => {
+  await storeMany({ from: 1, to: 50_002 }, "乐队翻唱");
+  await store(60_000);
+  let examined = 0;
+  const counting: typeof db = {
+    getUnexportedVideos: async (options) => {
+      const videos = await db.getUnexportedVideos(options);
+      examined += videos.length;
+      return videos;
+    },
+  };
+  const position = await exportMissedVideos(counting);
+  assert.equal(examined, 50_000);
+  assert.equal(mysqlAids.size, 0);
+
+  await exportMissedVideos(counting, position);
+  assert.deepEqual([...mysqlAids], ["60000"]);
+});
+
+test("the hourly pass continues after the previous one", async () => {
+  await storeMany({ from: 1, to: 2002 }, "初音ミク");
+  let queries = 0;
+  mock.method(
+    Database.getInstance(),
+    "getUnexportedVideos",
+    (options: Parameters<typeof getUnexportedVideos>[1]) => {
+      queries++;
+      return db.getUnexportedVideos(options);
+    },
+  );
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const stop = startExportCatchUp();
+  try {
+    while (mysqlAids.size < 2001 && queries < 4) {
+      mock.timers.tick(HOUR);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(mysqlAids.size, 2001);
+  } finally {
+    stop();
+    mock.timers.reset();
+  }
 });
