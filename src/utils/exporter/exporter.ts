@@ -1,9 +1,8 @@
 import { config } from "../../config";
 import { exportsTotal } from "../../metrics/registry";
-import type { VideoData } from "../../types";
-import { saveToMysql } from "./mysql";
+import { type ExportedVideo, saveToMysql } from "./mysql";
 
-export async function exportData(data: VideoData[]) {
+export async function exportData(data: ExportedVideo[]) {
   const results = [];
 
   // MySQL export

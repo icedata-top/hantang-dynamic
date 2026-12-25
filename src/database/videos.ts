@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { VideoSnapshot } from "../types/models/database.js";
 import type { VideoData } from "../types/models/video.js";
+import type { ExportedVideo } from "../utils/exporter/mysql.js";
 import {
   type DatabaseQuery,
   type ProcessedVideoCollectionOptions,
@@ -769,6 +770,45 @@ export async function getProcessedVideos(
     mission_id: row.mission_id ? BigInt(row.mission_id) : undefined,
     extras: row.extras ? row.extras : undefined,
     notes: row.notes ? row.notes : undefined,
+  }));
+}
+
+/**
+ * Passed, non-deleted videos stored within the given period that are absent
+ * from `video_static`, the hourly copy of the MySQL export table. Oldest first.
+ */
+export async function getUnexportedVideos(
+  pool: Pick<Pool, "query">,
+  options: { createdFrom: Date; createdBefore: Date; limit: number },
+): Promise<ExportedVideo[]> {
+  const { rows } = await pool.query(
+    `SELECT aid, bvid, pubdate, title, description, tag, pic, type_id, user_id
+     FROM processed_videos AS video
+     WHERE is_filtered
+       AND is_deleted IS NOT TRUE
+       AND created_at >= $1::timestamptz
+       AND created_at < $2::timestamptz
+       AND NOT EXISTS (
+         SELECT 1 FROM video_static AS exported WHERE exported.aid = video.aid
+       )
+     ORDER BY created_at
+     LIMIT $3::integer`,
+    [
+      options.createdFrom.toISOString(),
+      options.createdBefore.toISOString(),
+      options.limit,
+    ],
+  );
+  return rows.map((row) => ({
+    aid: BigInt(row.aid),
+    bvid: row.bvid,
+    pubdate: Number(row.pubdate),
+    title: row.title,
+    description: row.description,
+    tag: row.tag,
+    pic: row.pic,
+    type_id: row.type_id,
+    user_id: BigInt(row.user_id),
   }));
 }
 

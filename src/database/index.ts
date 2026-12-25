@@ -123,6 +123,7 @@ import {
   getProcessedVideoMetadataCandidates,
   getProcessedVideoMetadataUpperAid,
   getProcessedVideos,
+  getUnexportedVideos,
   getVideoHistory,
   hasProcessedVideo,
   hasProcessedVideoById,
@@ -425,6 +426,13 @@ export class Database {
     where?: string,
   ): Promise<VideoData[]> {
     return getProcessedVideos(this.ensurePool(), limit, where);
+  }
+
+  /** Get recently stored passed videos that are missing from `video_static` */
+  public async getUnexportedVideos(
+    options: Parameters<typeof getUnexportedVideos>[1],
+  ) {
+    return getUnexportedVideos(this.ensurePool(), options);
   }
 
   /**
