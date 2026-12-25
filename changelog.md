@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Writes to the MySQL table only videos whose title, tags, description and type
+  show that they are about vocal synthesis, and uncertain ones. This covers every
+  export: after a fetch or a retry, from `--import` and in the catch-up below.
+  Rejected videos are still stored in PostgreSQL and notified as before, and rows
+  already in MySQL are not changed.
 - Adds `whitelist.video.tid_v2` (environment variable `TID_V2_WHITE_LIST`,
   default empty). A video whose `tid_v2` is listed passes the type check even
   when its type is not in `whitelist.video.type_ids`. Listed types pass as
@@ -12,9 +17,6 @@
   between 7 days and 2 hours ago. Previously a video was lost to the export
   when it came from the recommendation refresh or the retrospective scan, when a
   restart or an error interrupted its page, or when the MySQL write failed.
-  This catch-up leaves out videos whose title, tags, description and type show no
-  sign of vocal synthesis; uncertain ones are written. The export right after
-  storing is unchanged.
 - Closes the MySQL connection when an export fails, and gives up on a statement
   that gets no answer within 60 seconds instead of blocking the tracker.
 
