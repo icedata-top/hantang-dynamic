@@ -1,9 +1,26 @@
-import mysql from "mysql2/promise";
+import mysql, { type Connection } from "mysql2/promise";
 import { config } from "../../config";
 import type { VideoData } from "../../types";
 import { logger } from "../logger";
 
-export const saveToMysql = async (data: VideoData[]) => {
+/** The video fields written to the MySQL table. */
+export type ExportedVideo = Pick<
+  VideoData,
+  | "aid"
+  | "bvid"
+  | "pubdate"
+  | "title"
+  | "description"
+  | "tag"
+  | "pic"
+  | "type_id"
+  | "user_id"
+>;
+
+/** A statement without an answer fails after this long instead of blocking. */
+const QUERY_TIMEOUT_MS = 60_000;
+
+export const saveToMysql = async (data: ExportedVideo[]) => {
   if (
     !config.export.mysql.host ||
     !config.export.mysql.port ||
@@ -15,8 +32,9 @@ export const saveToMysql = async (data: VideoData[]) => {
     return false;
   }
 
+  let connection: Connection | undefined;
   try {
-    const connection = await mysql.createConnection({
+    connection = await mysql.createConnection({
       host: config.export.mysql.host,
       port: config.export.mysql.port,
       user: config.export.mysql.username,
@@ -47,7 +65,11 @@ export const saveToMysql = async (data: VideoData[]) => {
         record.user_id,
       ]);
 
-      await connection.query(insertQuery, [values]);
+      await connection.query({
+        sql: insertQuery,
+        values: [values],
+        timeout: QUERY_TIMEOUT_MS,
+      });
       logger.debug(
         `Processed batch ${
           Math.floor(i / batchSize) + 1
@@ -59,6 +81,7 @@ export const saveToMysql = async (data: VideoData[]) => {
     await connection.end();
     return true;
   } catch (error) {
+    connection?.destroy();
     logger.error("MySQL export failed:", error);
     if (error instanceof Error) {
       logger.error(error.stack);

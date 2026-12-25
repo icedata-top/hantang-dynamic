@@ -80,6 +80,16 @@ Changes:
   when its type is not in `whitelist.video.type_ids`. Listed types pass as
   before, and content keywords, copyright and the blacklist are unchanged.
   Videos already stored are not re-evaluated.
+- Exports videos that passed the filter but never reached the MySQL table.
+  Every hour and at startup, the service writes up to 2,000 such videos stored
+  between 7 days and 2 hours ago. Previously a video was lost to the export
+  when it came from the recommendation refresh or the retrospective scan, when a
+  restart or an error interrupted its page, or when the MySQL write failed.
+  This catch-up leaves out videos whose title, tags, description and type show no
+  sign of vocal synthesis; uncertain ones are written. The export right after
+  storing is unchanged.
+- Closes the MySQL connection when an export fails, and gives up on a statement
+  that gets no answer within 60 seconds instead of blocking the tracker.
 
 ## 5.10.3
 
