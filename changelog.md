@@ -75,6 +75,13 @@ Changes:
   videos, but only where the stored value is missing or 0.
 - The related-video `pid_v2` whitelist is read from the database for each
   collection run, so edits apply without a restart.
+- Keeps the saved feed position when the database fails, as for requests that
+  get no answer, so the next cycle reads the same posts again. This covers a
+  video dropped after its retries and a post that could not be saved, when the
+  database is unreachable, shutting down or recovering, out of connections,
+  disk space or memory, or reports an I/O error or a deadlock. Errors that would
+  happen again, such as bad data, are logged and the position moves on as before.
+  Recommended videos of an already stored video are still not asked for again.
 - Writes to the MySQL table only videos whose title, tags, description and type
   show that they are about vocal synthesis, and uncertain ones. This covers every
   export: after a fetch or a retry, from `--import` and in the catch-up below.

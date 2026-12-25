@@ -26,6 +26,11 @@ function createPool(
     existingAidForBvid?: string;
     failCollectionStateUpdate?: boolean;
     failProcessedVideoWrite?: boolean;
+    storedVerdicts?: {
+      aid: string;
+      is_filtered: boolean;
+      is_deleted: boolean | null;
+    }[];
   } = {},
 ) {
   const calls: QueryCall[] = [];
@@ -51,6 +56,10 @@ function createPool(
             : [],
           rowCount: options.existingAidForBvid ? 1 : 0,
         };
+      }
+      if (sql.includes("SELECT aid, is_filtered, is_deleted")) {
+        const rows = options.storedVerdicts ?? [];
+        return { rows, rowCount: rows.length };
       }
       if (sql.includes("INSERT INTO processed_videos")) {
         return { rows: [{ aid: "113646663373638" }], rowCount: 1 };
@@ -82,14 +91,85 @@ test("processed video commits in one transaction and leaves monitoring to the da
   await markVideoProcessedWithCollectionState(pool, video, true);
 
   assert.equal(calls[0]?.sql, "BEGIN");
-  assert.match(calls[1]?.sql ?? "", /INSERT INTO processed_videos/);
-  assert.equal(calls[2]?.sql, "COMMIT");
-  assert.equal(calls.length, 3);
+  assert.match(calls[2]?.sql ?? "", /INSERT INTO processed_videos/);
+  assert.equal(calls[3]?.sql, "COMMIT");
+  assert.equal(calls.length, 4);
   assert.equal(
     calls.some((call) => /collection_state/.test(call.sql)),
     false,
     "code must not write collection state; the processed_videos trigger does",
   );
+});
+
+function releaseCall(calls: QueryCall[]) {
+  const index = calls.findIndex((call) =>
+    call.sql.includes("SET priority = 0"),
+  );
+  if (index === -1) return undefined;
+  const writeIndex = calls.findIndex((call) =>
+    call.sql.includes("INSERT INTO processed_videos"),
+  );
+  assert.ok(index < writeIndex);
+  assert.match(calls[index].sql, /AND priority = -1/);
+  assert.match(
+    calls[index].sql,
+    /monitor_source IS DISTINCT FROM 'whitelist_excluded'/,
+  );
+  return calls[index].values?.[0];
+}
+
+test("a stored rejected video is released before the new verdict only when it passes", async () => {
+  const rejected = { aid: "42", is_filtered: false, is_deleted: false };
+  const cases = [
+    { stored: [rejected], passes: true, released: ["42"] },
+    {
+      stored: [{ ...rejected, is_deleted: null }],
+      passes: true,
+      released: ["42"],
+    },
+    { stored: [rejected], passes: false },
+    { stored: [rejected], passes: true, is_deleted: true },
+    { stored: [{ ...rejected, is_deleted: true }], passes: true },
+    { stored: [{ ...rejected, is_filtered: true }], passes: true },
+    { stored: [], passes: true },
+  ];
+
+  for (const { stored, passes, is_deleted, released } of cases) {
+    const { pool, calls } = createPool({ storedVerdicts: stored });
+    await markVideoProcessedWithCollectionState(
+      pool,
+      { ...video, is_deleted },
+      passes,
+    );
+    assert.deepEqual(releaseCall(calls), released);
+  }
+});
+
+test("a full-detail batch releases only its newly passing videos", async () => {
+  const { pool, calls } = createPool({
+    storedVerdicts: [
+      { aid: "5", is_filtered: false, is_deleted: false },
+      { aid: "1", is_filtered: false, is_deleted: false },
+      { aid: "2", is_filtered: true, is_deleted: false },
+      { aid: "3", is_filtered: false, is_deleted: true },
+      { aid: "4", is_filtered: false, is_deleted: false },
+    ],
+  });
+  const item = (aid: bigint, filtered: boolean, is_deleted = false) => ({
+    video: { ...video, aid, bvid: `BV${aid}`, is_deleted },
+    filtered,
+  });
+
+  await markVideosProcessedWithCollectionState(pool, [
+    item(5n, false),
+    item(1n, true),
+    item(2n, true),
+    item(3n, true),
+    item(4n, true, true),
+  ]);
+
+  assert.deepEqual(calls[1]?.values, [["5", "1", "2", "3", "4"]]);
+  assert.deepEqual(releaseCall(calls), ["1"]);
 });
 
 test("processed video write rolls back when the insert fails", async () => {
@@ -113,13 +193,13 @@ test("a fetch that omits tid_v2 or pid_v2 keeps the stored values", async () => 
 
   await markVideoProcessedWithCollectionState(pool, withoutTid, true);
 
-  assert.equal(calls[1]?.values?.[11], null);
+  assert.equal(calls[2]?.values?.[11], null);
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /tid_v2 = CASE\s+WHEN COALESCE\(EXCLUDED\.tid_v2, 0\) > 0 THEN EXCLUDED\.tid_v2\s+WHEN COALESCE\(processed_videos\.tid_v2, 0\) > 0 THEN processed_videos\.tid_v2\s+ELSE COALESCE\(EXCLUDED\.tid_v2, processed_videos\.tid_v2\)\s+END/,
   );
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /pid_v2 = COALESCE\(EXCLUDED\.pid_v2, processed_videos\.pid_v2\)/,
   );
 });
@@ -141,16 +221,16 @@ test("authoritative TAG snapshots update the processed video and dictionary tran
   );
 
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /mission_id = COALESCE\(EXCLUDED\.mission_id, processed_videos\.mission_id\)/,
   );
-  assert.equal(calls[1]?.values?.[19], "99");
-  assert.match(calls[2]?.sql ?? "", /INSERT INTO tags/);
-  assert.deepEqual(calls[2]?.values, [
+  assert.equal(calls[2]?.values?.[19], "99");
+  assert.match(calls[3]?.sql ?? "", /INSERT INTO tags/);
+  assert.deepEqual(calls[3]?.values, [
     ["10", "20"],
     ["vocaloid", "topic"],
   ]);
-  assert.equal(calls[3]?.sql, "COMMIT");
+  assert.equal(calls[4]?.sql, "COMMIT");
 });
 
 test("missing TAG snapshots preserve stored names and TAG IDs", async () => {
@@ -159,14 +239,14 @@ test("missing TAG snapshots preserve stored names and TAG IDs", async () => {
   await markVideoProcessedWithCollectionState(pool, video, true);
 
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /WHEN \$25::boolean THEN EXCLUDED\.tag\s+ELSE processed_videos\.tag/,
   );
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /WHEN \$25::boolean THEN EXCLUDED\.tag_new\s+ELSE processed_videos\.tag_new/,
   );
-  assert.equal(calls[1]?.values?.[24], false);
+  assert.equal(calls[2]?.values?.[24], false);
 });
 
 test("authoritative empty TAG snapshots clear names and TAG IDs", async () => {
@@ -178,11 +258,11 @@ test("authoritative empty TAG snapshots clear names and TAG IDs", async () => {
     true,
   );
 
-  assert.equal(calls[1]?.values?.[5], "");
-  assert.deepEqual(calls[1]?.values?.[13], []);
-  assert.equal(calls[1]?.values?.[24], true);
-  assert.deepEqual(calls[1]?.values?.[23], []);
-  assert.deepEqual(calls[2]?.values, [[], []]);
+  assert.equal(calls[2]?.values?.[5], "");
+  assert.deepEqual(calls[2]?.values?.[13], []);
+  assert.equal(calls[2]?.values?.[24], true);
+  assert.deepEqual(calls[2]?.values?.[23], []);
+  assert.deepEqual(calls[3]?.values, [[], []]);
 });
 
 test("processed AID lookup uses one bounded set query", async () => {
@@ -414,7 +494,7 @@ test("single-detail writes sanitize text, arrays, and JSON metadata", async () =
 
   await markVideoProcessedWithCollectionState(pool, unicodeVideo, true);
 
-  const values = calls[1]?.values;
+  const values = calls[2]?.values;
   assert.equal(values?.[3], "标题��😀");
   assert.equal(values?.[12], "动态�");
   assert.deepEqual(values?.[13], ["标签�"]);
@@ -574,9 +654,9 @@ test("ordinary detail writes preserve an existing cover43 when it is omitted", a
     true,
   );
 
-  assert.equal(calls[1]?.values?.[22], null);
+  assert.equal(calls[2]?.values?.[22], null);
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /cover43 = COALESCE\(EXCLUDED\.cover43, processed_videos\.cover43\)/,
   );
 });
@@ -601,27 +681,27 @@ test("full-detail batch writes once per database phase and keeps the final dupli
 
   assert.equal(written, 1);
   assert.equal(calls[0]?.sql, "BEGIN");
-  assert.match(calls[1]?.sql ?? "", /jsonb_to_recordset/);
+  assert.match(calls[2]?.sql ?? "", /jsonb_to_recordset/);
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /notes = COALESCE\(EXCLUDED\.notes, video\.notes\)/,
   );
-  const payload = JSON.parse(calls[1]?.values?.[0] as string) as Array<{
+  const payload = JSON.parse(calls[2]?.values?.[0] as string) as Array<{
     title: string;
     tag_ids: string[];
   }>;
   assert.equal(payload.length, 1);
   assert.equal(payload[0]?.title, "final");
   assert.deepEqual(payload[0]?.tag_ids, ["10", "20"]);
-  assert.match(calls[2]?.sql ?? "", /INSERT INTO tags/);
-  assert.equal(calls[3]?.sql, "COMMIT");
-  assert.equal(calls.length, 4);
+  assert.match(calls[3]?.sql ?? "", /INSERT INTO tags/);
+  assert.equal(calls[4]?.sql, "COMMIT");
+  assert.equal(calls.length, 5);
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /tid_v2 = CASE\s+WHEN COALESCE\(EXCLUDED\.tid_v2, 0\) > 0 THEN EXCLUDED\.tid_v2\s+WHEN COALESCE\(video\.tid_v2, 0\) > 0 THEN video\.tid_v2\s+ELSE COALESCE\(EXCLUDED\.tid_v2, video\.tid_v2\)\s+END/,
   );
   assert.match(
-    calls[1]?.sql ?? "",
+    calls[2]?.sql ?? "",
     /video\.tid_v2 IS DISTINCT FROM \(\s+CASE\s+WHEN COALESCE\(EXCLUDED\.tid_v2, 0\) > 0 THEN EXCLUDED\.tid_v2\s+WHEN COALESCE\(video\.tid_v2, 0\) > 0 THEN video\.tid_v2\s+ELSE COALESCE\(EXCLUDED\.tid_v2, video\.tid_v2\)\s+END\s+\)/,
   );
 });
@@ -657,7 +737,7 @@ test("full-detail batch preserves valid Unicode and sanitizes nested JSON values
 
   assert.match(originalPayload, /\\u0000/);
   assert.match(originalPayload, /\\ud800/);
-  const payload = JSON.parse(calls[1]?.values?.[0] as string) as Array<{
+  const payload = JSON.parse(calls[2]?.values?.[0] as string) as Array<{
     title: string;
     description: string;
     tag_snapshot: Array<{ tagName: string }>;

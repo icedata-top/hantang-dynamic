@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import axios, { AxiosError } from "axios";
 import {
   AccountAuthError,
@@ -14,6 +14,7 @@ import type { AccountContext } from "../core/account";
 import { StateManager } from "../core/state";
 import { Database } from "../database";
 import type { BiliDynamicCard, VideoData } from "../types";
+import type { DynamicData } from "../types/models/database";
 import { DetailsService, type RelatedVideoWorkItem } from "./details.service";
 import { DynamicTracker } from "./tracker";
 
@@ -388,6 +389,134 @@ test("a proxy outage on the real detail path keeps the frontier and never reache
     config.application.apiRetryTimes = originalRetries;
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+/**
+ * A feed check with the real details service over one video post, whose video
+ * bilibili reports as deleted. `fail.post` and `fail.video` are the errors the
+ * database answers with when saving the post and when storing the video.
+ */
+function databaseCheck(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-database-"));
+  const path = join(directory, "state_7.json");
+  const client = axios.create({
+    adapter: async (request) => ({
+      data: {
+        code: 0,
+        data: {
+          items: [
+            {
+              id_str: "900",
+              type: "DYNAMIC_TYPE_AV",
+              basic: { rid_str: "4242" },
+              modules: {
+                module_author: {
+                  mid: 7,
+                  name: "author",
+                  pub_ts: String(Math.floor(Date.now() / 1000)),
+                },
+                module_dynamic: { major: { archive: { bvid: "BV1gone" } } },
+              },
+            },
+          ],
+          offset: "next",
+          has_more: false,
+        },
+      },
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      config: request,
+    }),
+  });
+  const tracker = new DynamicTracker({
+    uid: "7",
+    stateManager: new StateManager(path),
+    dynamicClient: client,
+  } as AccountContext);
+  const detailsService = new DetailsService();
+  Reflect.set(detailsService, "fetchVideoDetails", async () => {
+    throw new Error("VIDEO_DELETED:BV1gone");
+  });
+  Reflect.set(tracker, "detailsService", detailsService);
+
+  const fail: { post?: Error; video?: Error } = {};
+  const posts: bigint[] = [];
+  const videos: unknown[] = [];
+  const database = Database.getInstance();
+  t.mock.method(database, "saveDynamic", async (data: DynamicData) => {
+    if (fail.post) throw fail.post;
+    posts.push(data.dynamicId);
+  });
+  t.mock.method(database, "getProcessedVideoIds", async () => new Set());
+  t.mock.method(database, "hasProcessedVideoById", async () => false);
+  t.mock.method(database, "markVideoDeleted", async (identity: unknown) => {
+    if (fail.video) throw fail.video;
+    videos.push(identity);
+  });
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "error", () => {});
+  const restore = withTrackerConfig({ apiRetryTimes: 2, apiWaitTime: 0 });
+  t.after(() => {
+    restore();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  return {
+    fail,
+    posts,
+    videos,
+    check: () =>
+      Reflect.apply(
+        Reflect.get(tracker, "checkDynamics"),
+        tracker,
+        [],
+      ) as Promise<boolean>,
+    savedFrontier: () => new StateManager(path).lastFeedDynamicId,
+  };
+}
+
+const databaseError = (code: string) =>
+  Object.assign(new Error("query failed"), { code });
+
+test("a video the database failed to store keeps the frontier and is read again", async (t) => {
+  const feed = databaseCheck(t);
+  feed.fail.video = databaseError("57P03");
+  assert.equal(await feed.check(), false);
+  assert.equal(feed.savedFrontier(), 0n);
+  assert.deepEqual(feed.videos, []);
+
+  delete feed.fail.video;
+  assert.equal(await feed.check(), true);
+  assert.equal(feed.savedFrontier(), 900n);
+  assert.deepEqual(feed.videos, [{ type: "bvid", bvid: "BV1gone" }]);
+});
+
+test("a post the database failed to save keeps the frontier and is read again", async (t) => {
+  const feed = databaseCheck(t);
+  feed.fail.post = databaseError("57P03");
+  assert.equal(await feed.check(), false);
+  assert.equal(feed.savedFrontier(), 0n);
+  assert.deepEqual(feed.posts, []);
+
+  delete feed.fail.post;
+  assert.equal(await feed.check(), true);
+  assert.equal(feed.savedFrontier(), 900n);
+  assert.deepEqual(feed.posts, [900n]);
+});
+
+test("a video the database rejects as bad data does not hold the frontier", async (t) => {
+  const feed = databaseCheck(t);
+  feed.fail.video = databaseError("22021");
+  assert.equal(await feed.check(), true);
+  assert.equal(feed.savedFrontier(), 900n);
+});
+
+test("a post the database rejects as bad data does not hold the frontier", async (t) => {
+  const feed = databaseCheck(t);
+  feed.fail.post = databaseError("22021");
+  assert.equal(await feed.check(), true);
+  assert.equal(feed.savedFrontier(), 900n);
 });
 
 const HOUR = 3600 * 1000;

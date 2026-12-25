@@ -120,7 +120,7 @@ DELETE FROM collection_whitelist WHERE kind = 'tid_v2' AND value = 2061;
 
 A trigger on `processed_videos` re-evaluates a video when it is inserted, and
 when its `type_id`, `tid_v2`, `pid_v2`, `is_filtered` or `is_deleted` changes.
-The application no longer writes monitoring state itself.
+The application does not decide monitoring itself.
 
 | Situation | Result |
 | --- | --- |
@@ -132,8 +132,10 @@ The application no longer writes monitoring state itself.
 | Deleted, or filtered out | Disabled as before, and not revived by the whitelist. |
 
 Only rows the whitelist itself excluded (`monitor_source = 'whitelist_excluded'`)
-can come back, and only when the whitelist later admits them. Rows disabled for
-other reasons stay disabled.
+can be brought back by the whitelist, and only when it later admits them. In
+addition, when a stored video that was filtered out passes the filter on a new
+fetch, the application resets its `-1` priority to `0` before the trigger runs.
+Other disabled rows stay disabled.
 
 ### Formal labels come before the whitelist
 
