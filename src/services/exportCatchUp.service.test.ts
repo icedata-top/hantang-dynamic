@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { afterEach, beforeEach, mock } from "node:test";
@@ -13,7 +13,9 @@ import type { AccountContext } from "../core/account";
 import { StateManager } from "../core/state";
 import { Database } from "../database";
 import { getUnexportedVideos } from "../database/videos";
+import { runImportCsv } from "../scripts/import-csv";
 import type { BiliVideoFullDetailResponse, VideoData } from "../types";
+import { DetailsService } from "./details.service";
 import {
   exportMissedVideos,
   startExportCatchUp,
@@ -30,6 +32,7 @@ let tables: DuckDBConnection;
 let mysqlAids: Set<string>;
 let mysqlDown: boolean;
 let openConnections: number;
+let connectionAttempts: number;
 
 const db = {
   getUnexportedVideos: (options: Parameters<typeof getUnexportedVideos>[1]) =>
@@ -57,6 +60,7 @@ beforeEach(async () => {
   mysqlAids = new Set();
   mysqlDown = false;
   openConnections = 0;
+  connectionAttempts = 0;
   config.application.apiWaitTime = 0;
   Object.assign(config.export.mysql, {
     enabled: true,
@@ -69,6 +73,7 @@ beforeEach(async () => {
   });
   mock.method(mysql, "createConnection", async () => {
     openConnections++;
+    connectionAttempts++;
     const close = () => {
       openConnections--;
     };
@@ -125,14 +130,14 @@ async function storeMany(aids: { from: number; to: number }, title: string) {
   );
 }
 
-const video = (aid: number) =>
+const video = (aid: number, { title = "初音ミク", description = "" } = {}) =>
   ({
     aid: BigInt(aid),
     bvid: `BV${aid}`,
     user_id: 7n,
     type_id: 3,
-    title: "title",
-    description: "",
+    title,
+    description,
     pic: "",
     tag: "",
     pubdate: 1,
@@ -224,10 +229,84 @@ test("a video admitted by the recommendation refresh is exported", async () => {
   assert.deepEqual([...mysqlAids], ["2"]);
 });
 
+/** Videos 1 to 3: about vocal synthesis, uncertain, and unrelated. */
+const mixed = [
+  video(1, { title: "【洛天依】原创曲" }),
+  video(2, { title: "乐队翻唱", description: "原曲：n-buna" }),
+  video(3, { title: "乐队翻唱" }),
+];
+
+/** A tracker whose feed holds `mixed` videos, optionally failing each once. */
+function mixedTrackerFor(aids: number[], statePath: string, failOnce = false) {
+  const tracker = trackerFor(aids, statePath);
+  const failed = new Set<number>();
+  Reflect.set(tracker, "detailsService", {
+    saveDynamic: async () => {},
+    processVideo: async ({ desc }: { desc: { rid: unknown } }) => {
+      const aid = Number(desc.rid);
+      if (failOnce && !failed.has(aid)) {
+        failed.add(aid);
+        return { video: null, relatedVideos: [], failed: true };
+      }
+      return { video: mixed[aid - 1], relatedVideos: [] };
+    },
+  });
+  return tracker;
+}
+
+test("a feed page writes no video unrelated to vocal synthesis", async () => {
+  await withStatePath(async (path) => {
+    await checkDynamics(mixedTrackerFor([1, 2, 3], path));
+    assert.deepEqual([...mysqlAids].sort(), ["1", "2"]);
+  });
+});
+
+test("a recovered retry writes no video unrelated to vocal synthesis", async () => {
+  await withStatePath(async (path) => {
+    await checkDynamics(mixedTrackerFor([1, 2, 3], path, true));
+    assert.deepEqual([...mysqlAids].sort(), ["1", "2"]);
+  });
+});
+
+test("a CSV import writes no video unrelated to vocal synthesis", async () => {
+  const database = Database.getInstance();
+  mock.method(database, "init", async () => {});
+  mock.method(database, "close", async () => {});
+  mock.method(database, "getAllProcessedIds", async () => new Set<string>());
+  mock.method(
+    DetailsService.prototype,
+    "processVideoById",
+    async (bvid: string) => ({
+      video: mixed[Number(bvid.slice(2)) - 1],
+      relatedVideos: [],
+    }),
+  );
+  const argv = process.argv;
+  try {
+    await withStatePath(async (path) => {
+      writeFileSync(path, "bvid\nBV1\nBV2\nBV3\n");
+      process.argv = ["node", "index", "--import", path];
+      await runImportCsv();
+    });
+  } finally {
+    process.argv = argv;
+  }
+  assert.deepEqual([...mysqlAids].sort(), ["1", "2"]);
+});
+
+test("a page without any wanted video does not connect to MySQL", async () => {
+  await withStatePath(async (path) => {
+    assert.equal(await checkDynamics(mixedTrackerFor([3], path)), true);
+    assert.equal(new StateManager(path).lastFeedDynamicId, 3n);
+    assert.equal(connectionAttempts, 0);
+  });
+});
+
 test("a failing MySQL does not stop a tracker and its videos are written later", async () => {
   await withStatePath(async (path) => {
     mysqlDown = true;
     assert.equal(await checkDynamics(trackerFor([41], path)), true);
+    assert.equal(connectionAttempts, 1);
     assert.equal(new StateManager(path).lastFeedDynamicId, 41n);
     await exportMissedVideos(db);
     assert.equal(openConnections, 0);
