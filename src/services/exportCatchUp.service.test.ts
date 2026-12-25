@@ -219,7 +219,7 @@ test("a video admitted by the recommendation refresh is exported", async () => {
     },
     fetchDetail: async (id) =>
       detail(Number(id), id === 1 ? [{ aid: 2, pid_v2: 7 }] : []),
-    pidV2Whitelist: new Set([7]),
+    getPidV2Whitelist: async () => new Set([7]),
     rateLimiter: { acquire: async () => () => {} },
   });
   await service.collectForAids([{ aid: 1n }]);

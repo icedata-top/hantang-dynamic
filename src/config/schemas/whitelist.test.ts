@@ -103,6 +103,12 @@ test("whitelist.video.tid_v2 reads TOML, then the environment, and defaults to e
     ).video.tidV2,
     [2037],
   );
+  assert.deepEqual(
+    createWhitelistConfig((path) =>
+      path.join(".") === "whitelist.video.tid_v2" ? [] : undefined,
+    ).video.tidV2,
+    [],
+  );
   assert.throws(() => createWhitelistConfig(env("2022,x")), /tidV2/);
   assert.throws(() => createWhitelistConfig(env("2022,,2061")), /tidV2/);
 });
