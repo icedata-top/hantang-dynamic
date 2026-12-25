@@ -418,6 +418,56 @@ function batchVideoRow(item: ProcessedVideoBatchItem) {
 }
 
 /**
+ * Lift the disabled priority of stored videos that were rejected and now pass,
+ * because the collection state upsert leaves a priority of -1 untouched. Must
+ * run in the caller's transaction, before the new verdicts are written.
+ */
+async function releaseNewlyPassedVideos(
+  client: PoolClient,
+  videos: ReadonlyArray<{
+    aid: string;
+    is_filtered: boolean;
+    is_deleted: boolean;
+  }>,
+  now: Date,
+): Promise<void> {
+  const passed = new Set(
+    videos
+      .filter((video) => video.is_filtered && !video.is_deleted)
+      .map((video) => video.aid),
+  );
+  if (passed.size === 0) return;
+
+  // The lock keeps the stored verdicts valid until commit. It covers all rows,
+  // in the order of the upsert, to keep the lock order of concurrent batches.
+  const stored = await client.query<{
+    aid: string;
+    is_filtered: boolean;
+    is_deleted: boolean | null;
+  }>(
+    `SELECT aid, is_filtered, is_deleted
+     FROM processed_videos
+     WHERE aid = ANY($1::bigint[])
+     ORDER BY array_position($1::bigint[], aid)
+     FOR UPDATE`,
+    [videos.map((video) => video.aid)],
+  );
+  const released = stored.rows
+    .filter((row) => !row.is_filtered && !row.is_deleted && passed.has(row.aid))
+    .map((row) => row.aid);
+  if (released.length === 0) return;
+
+  await client.query(
+    `UPDATE video_collection_state
+     SET priority = 0,
+         updated_at = $2::timestamptz
+     WHERE aid = ANY($1::bigint[])
+       AND priority = -1`,
+    [released, now],
+  );
+}
+
+/**
  * Persist a bounded set of full-detail videos and their collection state in a
  * single transaction. TAG snapshots are authoritative only when supplied.
  */
@@ -436,6 +486,7 @@ export async function markVideosProcessedWithCollectionState(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await releaseNewlyPassedVideos(client, rows, now);
     const written = await client.query(
       `WITH incoming AS (
          SELECT *
@@ -702,6 +753,17 @@ export async function markVideoProcessedWithCollectionState(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await releaseNewlyPassedVideos(
+      client,
+      [
+        {
+          aid: video.aid.toString(),
+          is_filtered: filtered,
+          is_deleted: video.is_deleted ?? false,
+        },
+      ],
+      now,
+    );
     await markVideoProcessed(client, video, filtered);
     await upsertCollectionStateFromProcessedVideo(
       client,
