@@ -31,6 +31,10 @@
   export: after a fetch or a retry, from `--import` and in the catch-up below.
   Rejected videos are still stored in PostgreSQL and notified as before, and rows
   already in MySQL are not changed.
+- No longer writes instrumental performances of vocal-synth songs or AI voice
+  conversion covers to the MySQL table, even when they name a voicebank. They are
+  still stored in PostgreSQL and notified, and rows already in MySQL are not
+  changed. Keyword tests decide, so a few sung videos are left out too.
 - Adds `whitelist.video.tid_v2` (environment variable `TID_V2_WHITE_LIST`,
   default empty). A video whose `tid_v2` is listed passes the type check even
   when its type is not in `whitelist.video.type_ids`. Listed types pass as

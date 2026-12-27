@@ -34,8 +34,21 @@ Passing the filter is not enough: the title, tags, description and type must als
 show that the video is about vocal synthesis. Videos that name a voicebank,
 engine or the community are written, and so are uncertain ones, such as a cover
 that only names a known producer. Campaign names like `让虚拟歌手为你唱` and the
-automatic `发现《...》` music tag do not count. The rule is
-`src/utils/vocalSynth.ts`. It applies to every write to MySQL, including
+automatic `发现《...》` music tag do not count.
+
+Two kinds of video are not written even when they name a voicebank:
+
+- instrumental performances of vocal-synth songs, such as an instrument cover,
+  a score or a music-box version. A version that a person sings, such as `弹唱`,
+  or whose title says `feat.` a voicebank, is written.
+- AI voice conversion covers, made with so-vits-svc, RVC and the like. Voicebanks
+  with "AI" in their name are not affected. A video whose title names a voicebank
+  is treated as a conversion only when conversion software or a voice changer is
+  mentioned too.
+
+Both are keyword tests on the title, tags and description, so some videos are
+judged wrongly. The rule is `src/utils/vocalSynth.ts`; `excludedKind` there says
+which of the two kinds a video is. It applies to every write to MySQL, including
 `--import` and the catch-up below. Notifications do not use it.
 
 ## Catch-up of missed videos

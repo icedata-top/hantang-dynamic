@@ -120,15 +120,113 @@ const normalize = (text: string | null) =>
 const withoutCampaigns = (text: string) =>
   text.replace(MUSIC_TAG, " ").replace(CAMPAIGN, " ");
 
+/*
+ * Instrumental performances and AI voice conversion covers are left out even
+ * though they often name a voicebank.
+ */
+
+/** The source song's singer or author, which says nothing about this video. */
+const ORIGINAL_CREDIT = anyOf([`(?:原唱|原曲|本家)${ANY}{0,60}`], "gu");
+/** A person sings. */
+const HUMAN_SINGING = anyOf([
+  `弹唱|清唱|歌ってみた|唱ってみた|うたってみた|covered by|cover(?:ed)? ?: ?@|人声版|人声翻唱|真人翻唱|真人版|人本家|人本:|(?:男|女|少年|少女|正太|御姐|萝莉)声?(?:翻唱|版|cover)|伪男|戏腔|自己唱|我唱|唱的|唱了|终于唱|开口跪|试唱|献唱|i sang`,
+]);
+const SUNG = anyOf(["翻唱|演唱"]);
+const PERFORMANCE = anyOf([
+  `翻弹|指弹|弹奏|彈奏|演奏(?!会)|独奏|合奏|钢琴(?:版|曲|演奏|即兴)|吉他(?:版|solo|翻|cover)|(?:guitar|piano|bass|drum) ?(?:cover|arrange|ver)|[钢鋼]琴谱|吉他(?:指弹)?谱|贝斯谱|鼓谱|简谱|五线谱|乐谱|${A}tab谱?${Z}|扒谱|口琴|卡祖|尺八|古筝|二胡|琵琶|小提琴|手风琴|萨克斯|八音盒|オルゴール|music ?box|計算器|计算器|penbeat|everyone piano|库乐队${ANY}{0,6}(?:弹|手搓)|弾いてみた|叩いてみた|chiptune|8 ?bit|${A}midi${Z}`,
+]);
+/** Gear reviews use the same words as performances. */
+const GEAR_REVIEW = anyOf(["测评|评测|开箱|联名|选琴"]);
+/** "feat. <voicebank>" in the title says that the voicebank sings. */
+const FEATURING = anyOf([String.raw`(?:feat|ft)\.? ?[^;]{0,30}`], "gu");
+const TUNED = anyOf([
+  `调教|调校|調教|调声|調声|调音师|翻调|${A}ustx?${Z}|vsqx?${Z}|synthesizer ?v|synth ?v|cevio|x ?studio|ace ?studio|${A}utau${Z}|无参`,
+]);
+
+const SYNTH_ENGINE = anyOf([
+  `synthesizer ?v|synth ?v${Z}|cevio|x ?studio|ace ?studio|ace虚拟歌姬|diffsinger|deepvocal|${A}utau${Z}|${A}muta|夢ノ結唱|梦之结唱|${A}ace${Z}`,
+]);
+const CONVERSION_SOFTWARE = anyOf([
+  `so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源`,
+]);
+const CONVERSION_WORDS = anyOf([
+  `ai ?翻唱|ai ?cover|ai ?翻调|so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源|声源 ?: ?${ANY}{0,20}cv`,
+]);
+/** A title such as "AI<singer>" or "【AI ...】". */
+const AI_TITLE = anyOf([
+  String.raw`${A}ai(?![a-z虚の])[ \-]?[\u4e00-\u9fffa-z]|【[^】]*${A}ai${Z}[^】]*】|\[ai[^\]]*\]`,
+]);
+/** "AI" that made or restored the pictures, not the voice. */
+const AI_PICTURES = anyOf([`${A}ai ?(?:修复|绘|动画|补帧|超分)`], "gu");
+const VOICEBANK =
+  "(?:洛天依|天依|言和|乐正绫|乐正龙牙|墨清弦|徵羽摩柯|星尘|海伊|苍穹|赤羽|诗岸|牧心|永夜|初音|ミク|miku|镜音|鏡音|巡音|kaito|meiko|gumi|重音|teto|テト|可不|星界|歌爱雪|flower|v ?flower|ia)";
+/** A real voicebank with "AI" in its name. */
+const AI_VOICEBANK = anyOf([`${VOICEBANK} ?ai${Z}|${A}ai ?${VOICEBANK}`]);
+/** Named together with AI singing, these mean a synthesizer, not conversion. */
+const SYNTH_SOFTWARE = anyOf([
+  `neutrino|open ?utau|${A}svp${Z}|synth ?v|cevio|voisona|调教|调声`,
+]);
+const VOICE_CHANGER = anyOf([`so-?vits|${A}(?:rvc|ddsp)${Z}|变声器`]);
+
+const hasVocalSynthWord = (text: string) =>
+  [NAME, GENERIC, PRODUCER, CUT_UP_VOICE, AMBIGUOUS].some((p) => p.test(text));
+
+/**
+ * The kind of video that is never collected, whatever it names: an instrumental
+ * performance of a vocal-synth song, or a cover made by AI voice conversion.
+ */
+export function excludedKind(
+  video: Pick<VideoData, "title" | "tag" | "description">,
+): "instrumental" | "ai_voice_conversion" | undefined {
+  const title = normalize(video.title);
+  const tag = normalize(video.tag);
+  const description = normalize(video.description);
+  const titleAndTag = `${title} ; ${tag.replace(MUSIC_TAG, " ")}`;
+  const text = `${titleAndTag} ; ${description}`;
+  const everything = `${title} ; ${tag} ; ${description}`;
+
+  const engine = SYNTH_ENGINE.test(text);
+  const conversion =
+    CONVERSION_SOFTWARE.test(text) ||
+    (CONVERSION_WORDS.test(text) && !engine && !AI_VOICEBANK.test(titleAndTag));
+
+  const namedInTitle = (part: string) =>
+    NAME.test(withoutCampaigns(part)) || AMBIGUOUS_ENGINE.test(part);
+
+  if (
+    hasVocalSynthWord(withoutCampaigns(everything)) &&
+    PERFORMANCE.test(titleAndTag) &&
+    !HUMAN_SINGING.test(`${title} ; ${description}`) &&
+    !SUNG.test(text.replace(ORIGINAL_CREDIT, " ")) &&
+    !TUNED.test(text) &&
+    !conversion &&
+    !GEAR_REVIEW.test(title) &&
+    !(title.match(FEATURING) ?? []).some(namedInTitle)
+  )
+    return "instrumental";
+
+  if (
+    (conversion ||
+      (AI_TITLE.test(title.replace(AI_PICTURES, " ")) &&
+        !engine &&
+        !AI_VOICEBANK.test(title))) &&
+    !SYNTH_SOFTWARE.test(everything) &&
+    (VOICE_CHANGER.test(everything) || !namedInTitle(title))
+  )
+    return "ai_voice_conversion";
+  return undefined;
+}
+
 /**
  * - `accept`: names a voicebank, an engine or the community.
  * - `unsure`: may be related, for example only the producer is named, or the
  *   voicebank only as the singer of the background music.
- * - `reject`: no evidence.
+ * - `reject`: no evidence, or a kind that `excludedKind` names.
  */
 export function classifyVocalSynth(
   video: Pick<VideoData, "type_id" | "title" | "tag" | "description">,
 ): "accept" | "unsure" | "reject" {
+  if (excludedKind(video)) return "reject";
   const inCategory = video.type_id === VOCAL_SYNTH_TYPE;
   const title = normalize(video.title);
   const titleAndTag = `${title} ; ${normalize(video.tag)}`;
