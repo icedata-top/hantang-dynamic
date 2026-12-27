@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Makes the daily refresh of sampling priorities faster, with the same results.
+  Its time grew with the square of the batch size, and the rows it was updating
+  stayed locked meanwhile, which held up minute sampling. Re-run
+  `pnpm init-schema` to install it.
 - Warns when the daily refresh of sampling priorities reaches too few videos.
   While minute sampling is enabled, the service checks at 04:00 UTC and sends a
   warning when fewer than 90% of the videos refreshed in the last 7 days were
