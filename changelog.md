@@ -40,11 +40,12 @@
   disk space or memory, or reports an I/O error or a deadlock. Errors that would
   happen again, such as bad data, are logged and the position moves on as before.
   Recommended videos of an already stored video are still not asked for again.
-- Writes to the MySQL table only videos whose title, tags, description and type
-  show that they are about vocal synthesis, and uncertain ones. This covers every
-  export: after a fetch or a retry, from `--import` and in the catch-up below.
-  Rejected videos are still stored in PostgreSQL and notified as before, and rows
-  already in MySQL are not changed.
+- Writes to the MySQL table only videos whose title, tags, description and zone
+  show that they are about vocal synthesis, and uncertain ones. A video is in the
+  VOCALOID zone when its `tid_v2` is 2022; `type_id` 30 decides only when
+  `tid_v2` is missing or 0. This covers every export: after a fetch or a retry,
+  from `--import` and in the catch-up below. Rejected videos are still stored in
+  PostgreSQL and notified as before, and rows already in MySQL are not changed.
 - No longer writes instrumental performances of vocal-synth songs or AI voice
   conversion covers to the MySQL table, even when they name a voicebank. They are
   still stored in PostgreSQL and notified, and rows already in MySQL are not
