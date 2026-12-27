@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Warns when the daily refresh of sampling priorities reaches too few videos.
+  While minute sampling is enabled, the service checks at 04:00 UTC and sends a
+  warning when fewer than 90% of the videos refreshed in the last 7 days were
+  refreshed from the current date's row, or when there are none to count.
 - Runs the `video_daily` copy from MySQL every hour from 02:30 to 22:30 UTC
   instead of once a day at 21:30, so videos the crawler writes after a run get
   their sampling priority from the next one. Only the runs from 02:30 to 11:30

@@ -84,7 +84,7 @@ import { getCachedForwardBvid, saveDynamic } from "./dynamics.js";
 import { type PidV2Name, upsertPidV2Names } from "./pidV2Names.js";
 import { initializeSchema } from "./schema/index.js";
 import { upgradeVideoHistoryTagIdentitySchema } from "./schema/video_history.js";
-import { getStats } from "./stats.js";
+import { getDailyRefreshCoverage, getStats } from "./stats.js";
 import {
   cidHasAiSubtitle,
   cidHasManualSubtitle,
@@ -587,6 +587,10 @@ export class Database {
    */
   public async getStats(): Promise<DatabaseStats> {
     return getStats(this.ensurePool());
+  }
+
+  public async getDailyRefreshCoverage(date: string) {
+    return getDailyRefreshCoverage(this.ensurePool(), date);
   }
 
   // ===== Adaptive Minute Operations =====

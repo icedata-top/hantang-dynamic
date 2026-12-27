@@ -24,3 +24,26 @@ export async function getStats(pool: Pool): Promise<DatabaseStats> {
     filteredVideosCount: Number(row.filtered_count ?? 0),
   };
 }
+
+/**
+ * How many videos of video_static were last refreshed from the daily row of
+ * `date`, and how many from that row or one of the 7 days before it.
+ */
+export async function getDailyRefreshCoverage(
+  pool: Pool,
+  date: string,
+): Promise<{ refreshed: number; recent: number }> {
+  const result = await pool.query(
+    `SELECT
+       count(*) FILTER (WHERE s.last_daily_record_date = $1::date) AS refreshed,
+       count(*) AS recent
+     FROM video_collection_state s
+     WHERE s.last_daily_record_date >= $1::date - 7
+       AND EXISTS (SELECT 1 FROM video_static v WHERE v.aid = s.aid)`,
+    [date],
+  );
+  return {
+    refreshed: Number(result.rows[0].refreshed),
+    recent: Number(result.rows[0].recent),
+  };
+}
