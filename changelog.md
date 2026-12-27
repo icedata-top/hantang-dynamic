@@ -75,6 +75,23 @@ Changes:
   videos, but only where the stored value is missing or 0.
 - The related-video `pid_v2` whitelist is read from the database for each
   collection run, so edits apply without a restart.
+- Warns when the daily refresh of sampling priorities reaches too few videos.
+  While minute sampling is enabled, the service checks at 04:00 UTC and sends a
+  warning when fewer than 90% of the videos refreshed in the last 7 days were
+  refreshed from the current date's row, or when there are none to count.
+- Runs the `video_daily` copy from MySQL every hour from 02:30 to 22:30 UTC
+  instead of once a day at 21:30, so videos the crawler writes after a run get
+  their sampling priority from the next one. Only the runs from 02:30 to 11:30
+  UTC empty the MySQL table; the later ones overlap the crawl and only copy.
+- Refreshes the sampling priority from yesterday's daily row when a video has
+  none for today. Previously rows that arrived after midnight in Beijing (16:00
+  UTC) were stored but did not change the priority. `last_daily_record_date` is the
+  date of the row used. Re-run `pnpm init-schema` to install both changes.
+- Resumes collection for a rejected video that passes when it is stored again.
+  Previously it was stored as passed but kept priority -1, so it was never
+  collected. Storing it now resets -1 to 0 in the same transaction, for single
+  videos and batches. Deleted videos stay disabled and other priorities are not
+  changed. Videos that an earlier version already stored as passed keep -1.
 - Keeps the saved feed position when the database fails, as for requests that
   get no answer, so the next cycle reads the same posts again. This covers a
   video dropped after its retries and a post that could not be saved, when the
@@ -87,6 +104,10 @@ Changes:
   export: after a fetch or a retry, from `--import` and in the catch-up below.
   Rejected videos are still stored in PostgreSQL and notified as before, and rows
   already in MySQL are not changed.
+- No longer writes instrumental performances of vocal-synth songs or AI voice
+  conversion covers to the MySQL table, even when they name a voicebank. They are
+  still stored in PostgreSQL and notified, and rows already in MySQL are not
+  changed. Keyword tests decide, so a few sung videos are left out too.
 - Adds `whitelist.video.tid_v2` (environment variable `TID_V2_WHITE_LIST`,
   default empty). A video whose `tid_v2` is listed passes the type check even
   when its type is not in `whitelist.video.type_ids`. Listed types pass as

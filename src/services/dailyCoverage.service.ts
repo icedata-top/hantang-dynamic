@@ -1,0 +1,57 @@
+import { config } from "../config";
+import { Database } from "../database";
+import { logger } from "../utils/logger";
+import { notifyWarning } from "../utils/notifier/notifier";
+
+/** Noon in Beijing, hours after the day's rows have been written. */
+const CHECK_HOUR_UTC = 4;
+/** A refresh that reached a smaller share of the videos is reported. */
+const MIN_SHARE = 0.9;
+
+async function checkDailyCoverage(): Promise<void> {
+  const date = new Intl.DateTimeFormat("en-CA", {
+    timeZone: config.minute.collectionBusinessTimezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const { refreshed, recent } =
+    await Database.getInstance().getDailyRefreshCoverage(date);
+  const share = recent === 0 ? 0 : refreshed / recent;
+  const message = `Daily refresh for ${date} covers ${(share * 100).toFixed(1)}% of videos: ${refreshed} of the ${recent} refreshed in the last 7 days`;
+  if (share >= MIN_SHARE) {
+    logger.info(message);
+    return;
+  }
+  logger.warn(message);
+  await notifyWarning(message);
+}
+
+/**
+ * Check the coverage of the daily refresh every day at 04:00 UTC. Returns a stop
+ * function for graceful shutdown.
+ */
+export function startDailyCoverageCheck(): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    const now = Date.now();
+    const next = new Date(now);
+    next.setUTCHours(CHECK_HOUR_UTC, 0, 0, 0);
+    if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1);
+    timer = setTimeout(run, next.getTime() - now);
+  };
+  const run = async () => {
+    try {
+      await checkDailyCoverage();
+    } catch (error) {
+      logger.error("Daily coverage check failed:", error);
+    }
+    if (!stopped) schedule();
+  };
+  schedule();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}

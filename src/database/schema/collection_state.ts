@@ -488,11 +488,15 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
       changed_count integer;
       v_today          date;
       v_yesterday      date;
+      v_two_days_ago   date;
       v_seven_days_ago date;
+      v_eight_days_ago date;
     BEGIN
       v_today          := (p_now AT TIME ZONE p_business_timezone)::date;
       v_yesterday      := v_today - 1;
+      v_two_days_ago   := v_today - 2;
       v_seven_days_ago := v_today - 7;
+      v_eight_days_ago := v_today - 8;
 
       SET LOCAL work_mem = '256MB';
 
@@ -507,7 +511,9 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
       WITH daily_snapshot AS (
         SELECT vd.aid, vd.record_date, vd."view"::bigint AS vw
         FROM video_daily vd
-        WHERE vd.record_date IN (v_today, v_yesterday, v_seven_days_ago)
+        WHERE vd.record_date IN (
+            v_today, v_yesterday, v_two_days_ago, v_seven_days_ago, v_eight_days_ago
+          )
           AND p_aids IS NULL
 
         UNION ALL
@@ -516,12 +522,15 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         FROM unnest(p_aids) AS req(aid)
         JOIN video_daily vd
           ON vd.aid = req.aid
-         AND vd.record_date IN (v_today, v_yesterday, v_seven_days_ago)
+         AND vd.record_date IN (
+            v_today, v_yesterday, v_two_days_ago, v_seven_days_ago, v_eight_days_ago
+          )
         WHERE p_aids IS NOT NULL
       ),
       measured AS (
         SELECT
           agg.aid,
+          agg.record_date,
           agg.current_view,
           agg.previous_view,
           agg.seven_day_view,
@@ -532,19 +541,32 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
             THEN greatest(agg.current_view - agg.seven_day_view, 0) / 7
           END AS weekly_delta
         FROM (
+          -- A video without a view count for today is measured from
+          -- yesterday's row, against the baselines of that date.
           SELECT
-            ds.aid,
-            max(ds.vw) FILTER (WHERE ds.record_date = v_today)          AS current_view,
-            max(ds.vw) FILTER (WHERE ds.record_date = v_yesterday)      AS previous_view,
-            max(ds.vw) FILTER (WHERE ds.record_date = v_seven_days_ago) AS seven_day_view
-          FROM daily_snapshot ds
-          GROUP BY ds.aid
-          HAVING max(ds.vw) FILTER (WHERE ds.record_date = v_today) IS NOT NULL
+            v.aid,
+            CASE WHEN v.today IS NOT NULL THEN v_today          ELSE v_yesterday      END AS record_date,
+            CASE WHEN v.today IS NOT NULL THEN v.today          ELSE v.yesterday      END AS current_view,
+            CASE WHEN v.today IS NOT NULL THEN v.yesterday      ELSE v.two_days_ago   END AS previous_view,
+            CASE WHEN v.today IS NOT NULL THEN v.seven_days_ago ELSE v.eight_days_ago END AS seven_day_view
+          FROM (
+            SELECT
+              ds.aid,
+              max(ds.vw) FILTER (WHERE ds.record_date = v_today)          AS today,
+              max(ds.vw) FILTER (WHERE ds.record_date = v_yesterday)      AS yesterday,
+              max(ds.vw) FILTER (WHERE ds.record_date = v_two_days_ago)   AS two_days_ago,
+              max(ds.vw) FILTER (WHERE ds.record_date = v_seven_days_ago) AS seven_days_ago,
+              max(ds.vw) FILTER (WHERE ds.record_date = v_eight_days_ago) AS eight_days_ago
+            FROM daily_snapshot ds
+            GROUP BY ds.aid
+          ) v
+          WHERE v.today IS NOT NULL OR v.yesterday IS NOT NULL
         ) agg
       ),
       calculated AS (
         SELECT
           m.aid,
+          m.record_date,
           m.daily_delta  AS latest_daily_delta,
           m.weekly_delta AS weekly_avg_daily_delta,
           CASE
@@ -607,7 +629,7 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         CASE WHEN c.priority > 0
           THEN fn_video_collection_next_due_at(c.aid, c.priority, p_now)
         END,
-        v_today,
+        c.record_date,
         c.last_view,
         c.next_gate_value,
         fn_next_subtitle_state(NULL, c.last_view, c.crossed_gate),

@@ -123,6 +123,42 @@ test("daily refresh terminals deleted and filtered state and excludes it", async
   assert.match(schemaSql, /FROM video_collection_state\s+WHERE priority > 0/);
 });
 
+test("daily refresh falls back to yesterday's row and stores the date it used", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const refreshSql = (
+    queries.find((sql) =>
+      sql.includes(
+        "CREATE OR REPLACE FUNCTION fn_refresh_video_collection_state_from_daily",
+      ),
+    ) ?? ""
+  ).replace(/\s+/g, " ");
+  assert.match(
+    refreshSql,
+    /WHEN v\.today IS NOT NULL THEN v_today ELSE v_yesterday END AS record_date/,
+  );
+  assert.match(
+    refreshSql,
+    /WHEN v\.today IS NOT NULL THEN v\.yesterday ELSE v\.two_days_ago END AS previous_view/,
+  );
+  assert.match(
+    refreshSql,
+    /WHEN v\.today IS NOT NULL THEN v\.seven_days_ago ELSE v\.eight_days_ago END AS seven_day_view/,
+  );
+  assert.match(
+    refreshSql,
+    /next_due_at\(c\.aid, c\.priority, p_now\) END, c\.record_date, c\.last_view,/,
+  );
+});
+
 test("suppressed samples advance latest observation without inserting history", async () => {
   let query = "";
   let values: unknown[] | undefined;

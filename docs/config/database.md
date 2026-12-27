@@ -20,9 +20,12 @@ pool_size = 20
 ## Pruning the MySQL source
 
 The MySQL `video_daily` table is append-only and only this project deletes from
-it. The nightly `sync_video_daily_from_mysql` cron job copies every source date
-and then runs `TRUNCATE` on the `mysql_video_daily` foreign table. It truncates
-only when:
+it. The `sync_video_daily_from_mysql` cron job runs every hour from 02:30 to
+22:30 UTC and copies the rows that PostgreSQL does not have yet, so rows the
+crawler writes late are picked up by the next run. Runs from 02:30 to 11:30 UTC
+copy every source date and then run `TRUNCATE` on the `mysql_video_daily`
+foreign table. The later runs overlap the crawl: they copy the last three dates
+and leave the source as it is. A pruning run truncates only when:
 
 - every source row has a `record_date`;
 - every date's target row count is at least the number of source keys staged
@@ -31,8 +34,8 @@ only when:
 
 If rows were appended during the copy, the job repeats the copy up to three
 passes and otherwise keeps the source until the next run. Rows appended between
-the final count and the `TRUNCATE` itself cannot be detected, so schedule the
-job away from the writer.
+the final count and the `TRUNCATE` itself cannot be detected, so change the
+pruning hours if your crawler writes while those runs are active.
 
 Requirements: `mysql_fdw` with `TRUNCATE` support (PostgreSQL 14+, foreign
 table not marked `truncatable 'false'`) and a MySQL user that may empty the

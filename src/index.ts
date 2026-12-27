@@ -4,6 +4,7 @@ import { Database } from "./database";
 import { initializeBuildInfo } from "./metrics/registry";
 import { startMetricsServer, stopMetricsServer } from "./metrics/server";
 import { startCookieRefresh } from "./services/cookieRefresh.service";
+import { startDailyCoverageCheck } from "./services/dailyCoverage.service";
 import { startExportCatchUp } from "./services/exportCatchUp.service";
 import { MinuteHandler } from "./services/minute/minuteHandler";
 import { SubtitleService } from "./services/subtitle.service";
@@ -48,6 +49,10 @@ async function runTracker() {
 
   const minuteHandler = config.minute.enabled ? new MinuteHandler() : null;
   minuteHandler?.start();
+  // The daily refresh only matters to minute sampling.
+  const stopDailyCoverageCheck = config.minute.enabled
+    ? startDailyCoverageCheck()
+    : null;
   const stopExportCatchUp = config.export.mysql.enabled
     ? startExportCatchUp()
     : null;
@@ -75,6 +80,7 @@ async function runTracker() {
     }
     stopCookieRefresh();
     stopExportCatchUp?.();
+    stopDailyCoverageCheck?.();
     if (minuteHandler) await minuteHandler.stop();
     if (subtitleService) await subtitleService.stop();
     await stopMetricsServer();

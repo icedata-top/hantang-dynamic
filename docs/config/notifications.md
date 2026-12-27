@@ -82,3 +82,12 @@ body = '''
 
 `HTTP_ENDPOINTS` must be a JSON string when provided as an environment variable.
 Use TOML for `headers`; `HTTP_HEADERS` is not JSON-parsed by the config loader.
+
+## Daily refresh coverage
+
+While minute sampling is enabled, the service checks every day at 04:00 UTC how
+many videos got their sampling priority from the `video_daily` row of the current
+business date. It compares them with the videos refreshed from that date's row or
+one of the 7 days before it, counting only videos in `video_static`. When the
+share is below 90%, or there is nothing to count, it sends a warning with the
+date, both counts and the share to the enabled channels.

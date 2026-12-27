@@ -120,15 +120,164 @@ const normalize = (text: string | null) =>
 const withoutCampaigns = (text: string) =>
   text.replace(MUSIC_TAG, " ").replace(CAMPAIGN, " ");
 
+/*
+ * Instrumental performances and AI voice conversion covers are left out even
+ * though they often name a voicebank.
+ */
+
+/** The source song's singer or author, which says nothing about this video. */
+const ORIGINAL_CREDIT = anyOf([`(?:原唱|原曲|本家)${ANY}{0,60}`], "gu");
+/** A person sings. */
+const HUMAN_SINGING = anyOf([
+  `弹唱|清唱|歌ってみた|唱ってみた|うたってみた|covered by|cover(?:ed)? ?: ?@|人声版|人声翻唱|真人翻唱|真人版|人本家|人本:|(?:男|女|少年|少女|正太|御姐|萝莉)声?(?:翻唱|版|cover)|伪男|戏腔|自己唱|我唱|唱的|唱了|终于唱|开口跪|试唱|献唱|i sang`,
+]);
+const SUNG = anyOf(["翻唱|演唱|歌って(?:もら|いただ)"]);
+const PERFORMANCE = anyOf([
+  `翻弹|指弹|弹奏|彈奏|演奏(?!会)|独奏|合奏|钢琴(?:版|曲|演奏|即兴)|吉他(?:版|solo|翻|cover)|(?:guitar|piano|bass|drum) ?(?:cover|arrange|ver)|[钢鋼]琴谱|吉他(?:指弹)?谱|贝斯谱|鼓谱|简谱|五线谱|乐谱|${A}tab谱?${Z}|扒谱|口琴|卡祖|尺八|古筝|二胡|琵琶|小提琴|手风琴|萨克斯|八音盒|オルゴール|music ?box|計算器|计算器|penbeat|everyone piano|库乐队${ANY}{0,6}(?:弹|手搓)|弾いてみた|叩いてみた|chiptune|8 ?bit|${A}midi${Z}`,
+]);
+/** Gear reviews use the same words as performances. */
+const GEAR_REVIEW = anyOf(["测评|评测|开箱|联名|选琴"]);
+/** Song names that contain a performance word. */
+const SONG_NAMES = anyOf(
+  [
+    "浪人琵琶|琵琶行|琵琶语|赏月独奏|独奏[歌者]|人偶的八音盒|人形姫のオルゴール",
+  ],
+  "gu",
+);
+/** Title words for the playing itself or a score, not for an arrangement. */
+const PLAYING_TITLE = anyOf([
+  `翻[弹彈奏]|指弹|弹奏|彈奏|演奏版|弾いて|叩いて|扒|[谱譜]|计算器|計算器|penbeat|两支笔|[钢鋼]琴(?!版)|吉他(?!版)|贝斯|鼓|二胡|古筝|口琴|小提琴|手风琴|八音盒|music ?box|guitar|bass|drum|${A}tab${Z}|伴奏|纯音乐|【[^】]*琵琶`,
+]);
+/** A dance animation, written lyrics or a tuning credit: not a performance. */
+const DANCE_OR_LYRICS = anyOf([`mmd|填[词詞]`]);
+const TUNING_CREDIT = anyOf([
+  `(?:调音|調音|${A}tun(?:ing|er)) ?[:/](?! ?(?:降|升|drop|standard|half|[a-g]${Z}))`,
+]);
+/** In the title beside a voicebank, the voicebank's own song. */
+const ORIGINAL_SONG = anyOf(["原创|オリジナル"]);
+/** "feat. <voicebank>" in the title says that the voicebank sings. */
+const FEATURING = anyOf([String.raw`(?:feat|ft)\.? ?[^;]{0,30}`], "gu");
+const TUNED = anyOf([
+  `调教|调校|調教|调声|調声|调音师|翻调|${A}ustx?${Z}|vsqx?${Z}|synthesizer ?v|synth ?v|cevio|x ?studio|ace ?studio|${A}utau${Z}|无参|${A}(?:ace|sv) ?cover`,
+]);
+
+const SYNTH_ENGINE = anyOf([
+  `synthesizer ?v|synth ?v${Z}|cevio|x ?studio|ace ?studio|ace虚拟歌姬|diffsinger|deepvocal|${A}utau${Z}|${A}muta|夢ノ結唱|梦之结唱|${A}ace${Z}`,
+  `synthesize ?v${Z}|vocaloid ?6|${A}(?:vogen|nnsvs|enunu|maghni)`,
+  // An app that sings with a voice its user records. Its covers are kept unless
+  // conversion software is named too.
+  "歌叽歌叽",
+]);
+const CONVERSION_SOFTWARE = anyOf([
+  `so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源`,
+]);
+const CONVERSION_WORDS = anyOf([
+  // "Mai" is a voicebank, whose last letters are not "AI".
+  `(?<!${A}m)ai ?(?:翻唱|cover|翻调)|so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源|声源 ?: ?${ANY}{0,20}cv`,
+]);
+/** A title such as "AI<singer>" or "【AI ...】". */
+const AI_TITLE = anyOf([
+  String.raw`${A}ai(?![a-z虚の])[ \-]?[\u4e00-\u9fffa-z]|【[^】]*${A}ai${Z}[^】]*】|\[ai[^\]]*\]`,
+]);
+/**
+ * "AI" that made the pictures or wrote the lyrics, or the name of the virtual
+ * YouTuber Kizuna AI.
+ */
+const NOT_AI_VOICE = anyOf(
+  [`${A}ai ?(?:修复|绘|动画|补帧|超分|填词|作词)|${A}kizuna ?ai${Z}`],
+  "gu",
+);
+const VOICEBANK =
+  "(?:洛天依|天依|言和|乐正绫|乐正龙牙|墨清弦|徵羽摩柯|星尘|海伊|苍穹|赤羽|诗岸|牧心|永夜|初音|ミク|miku|镜音|鏡音|巡音|kaito|meiko|gumi|重音|teto|テト|可不|星界|歌爱雪|鲤沅|めろう|merrow|flower|v ?flower|ia)";
+/** AIきりたん, also written without the "AI". きりたんぽ is a food. */
+const KIRITAN = "きりたん(?!ぽ)|切蒲英|kiritan";
+const KIRITAN_TITLE = anyOf([KIRITAN]);
+/**
+ * AI voicebanks that `VOICEBANK` misses: group and short names of 洛天依 and
+ * others, and voicebanks of Synthesizer V, ACE Studio and other engines. A lone
+ * 洛 or 绫 must not be part of a longer name: 洛琪希 and 绫波丽 are characters that
+ * voices are converted to.
+ */
+const AI_VOICEBANK_ALIAS = String.raw`(?:南北组|言洛组?|龙墨|乐正兄妹|龙牙|清弦) ?ai${Z}|(?<![\u4e00-\u9fff])(?:言/?)?[洛绫](?:/?[洛绫言尘])* ?ai${Z}|${A}ai ?[洛绫](?![a-z\u4e00-\u9fff])|${A}saki ?ai${Z}|フリモメン ?ai${Z}|(?:起复|起礼) ?ai${Z}|起氏双子|${A}ai ?艾灵`;
+/** A real voicebank with "AI" in its name. */
+const AI_VOICEBANK = anyOf([
+  `${VOICEBANK} ?ai${Z}|${A}ai ?${VOICEBANK}|${KIRITAN}|${AI_VOICEBANK_ALIAS}`,
+]);
+/** Named together with AI singing, these mean a synthesizer, not conversion. */
+const SYNTH_SOFTWARE = anyOf([
+  `neutrino|open ?utau|${A}svp${Z}|synth ?v|cevio|voisona|调教|调声`,
+]);
+const VOICE_CHANGER = anyOf([`so-?vits|${A}(?:rvc|ddsp)${Z}|变声器`]);
+
+const hasVocalSynthWord = (text: string) =>
+  [NAME, GENERIC, PRODUCER, CUT_UP_VOICE, AMBIGUOUS].some((p) => p.test(text));
+
+/**
+ * The kind of video that is never collected, whatever it names: an instrumental
+ * performance of a vocal-synth song, or a cover made by AI voice conversion.
+ */
+export function excludedKind(
+  video: Pick<VideoData, "title" | "tag" | "description">,
+): "instrumental" | "ai_voice_conversion" | undefined {
+  const title = normalize(video.title);
+  const tag = normalize(video.tag);
+  const description = normalize(video.description);
+  const titleAndTag = `${title} ; ${tag.replace(MUSIC_TAG, " ")}`;
+  // 人力 is a song cut together from recordings of a voice, and is collected.
+  if (titleAndTag.includes("人力")) return undefined;
+  const text = `${titleAndTag} ; ${description}`;
+  const everything = `${title} ; ${tag} ; ${description}`;
+
+  const engine = SYNTH_ENGINE.test(text);
+  const conversion =
+    CONVERSION_SOFTWARE.test(text) ||
+    (CONVERSION_WORDS.test(text) && !engine && !AI_VOICEBANK.test(titleAndTag));
+
+  const namedInTitle = (part: string) =>
+    NAME.test(withoutCampaigns(part)) || AMBIGUOUS_ENGINE.test(part);
+  const voicebankSongOrDance = () =>
+    !PLAYING_TITLE.test(title.replace(SONG_NAMES, " ")) &&
+    (AI_VOICEBANK.test(titleAndTag) ||
+      DANCE_OR_LYRICS.test(titleAndTag) ||
+      TUNING_CREDIT.test(`${title} ; ${description}`) ||
+      (ORIGINAL_SONG.test(title) && namedInTitle(title)));
+
+  if (
+    hasVocalSynthWord(withoutCampaigns(everything)) &&
+    PERFORMANCE.test(titleAndTag.replace(SONG_NAMES, " ")) &&
+    !HUMAN_SINGING.test(`${title} ; ${description}`) &&
+    !SUNG.test(text.replace(ORIGINAL_CREDIT, " ")) &&
+    !TUNED.test(text) &&
+    !conversion &&
+    !GEAR_REVIEW.test(title) &&
+    !KIRITAN_TITLE.test(title) &&
+    !voicebankSongOrDance() &&
+    !(title.match(FEATURING) ?? []).some(namedInTitle)
+  )
+    return "instrumental";
+
+  if (
+    (conversion ||
+      (AI_TITLE.test(title.replace(NOT_AI_VOICE, " ")) &&
+        !engine &&
+        !AI_VOICEBANK.test(title))) &&
+    !SYNTH_SOFTWARE.test(everything) &&
+    (VOICE_CHANGER.test(everything) || !namedInTitle(title))
+  )
+    return "ai_voice_conversion";
+  return undefined;
+}
+
 /**
  * - `accept`: names a voicebank, an engine or the community.
  * - `unsure`: may be related, for example only the producer is named, or the
  *   voicebank only as the singer of the background music.
- * - `reject`: no evidence.
+ * - `reject`: no evidence, or a kind that `excludedKind` names.
  */
 export function classifyVocalSynth(
   video: Pick<VideoData, "type_id" | "title" | "tag" | "description">,
 ): "accept" | "unsure" | "reject" {
+  if (excludedKind(video)) return "reject";
   const inCategory = video.type_id === VOCAL_SYNTH_TYPE;
   const title = normalize(video.title);
   const titleAndTag = `${title} ; ${normalize(video.tag)}`;
