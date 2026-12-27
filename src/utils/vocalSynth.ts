@@ -131,16 +131,34 @@ const ORIGINAL_CREDIT = anyOf([`(?:原唱|原曲|本家)${ANY}{0,60}`], "gu");
 const HUMAN_SINGING = anyOf([
   `弹唱|清唱|歌ってみた|唱ってみた|うたってみた|covered by|cover(?:ed)? ?: ?@|人声版|人声翻唱|真人翻唱|真人版|人本家|人本:|(?:男|女|少年|少女|正太|御姐|萝莉)声?(?:翻唱|版|cover)|伪男|戏腔|自己唱|我唱|唱的|唱了|终于唱|开口跪|试唱|献唱|i sang`,
 ]);
-const SUNG = anyOf(["翻唱|演唱"]);
+const SUNG = anyOf(["翻唱|演唱|歌って(?:もら|いただ)"]);
 const PERFORMANCE = anyOf([
   `翻弹|指弹|弹奏|彈奏|演奏(?!会)|独奏|合奏|钢琴(?:版|曲|演奏|即兴)|吉他(?:版|solo|翻|cover)|(?:guitar|piano|bass|drum) ?(?:cover|arrange|ver)|[钢鋼]琴谱|吉他(?:指弹)?谱|贝斯谱|鼓谱|简谱|五线谱|乐谱|${A}tab谱?${Z}|扒谱|口琴|卡祖|尺八|古筝|二胡|琵琶|小提琴|手风琴|萨克斯|八音盒|オルゴール|music ?box|計算器|计算器|penbeat|everyone piano|库乐队${ANY}{0,6}(?:弹|手搓)|弾いてみた|叩いてみた|chiptune|8 ?bit|${A}midi${Z}`,
 ]);
 /** Gear reviews use the same words as performances. */
 const GEAR_REVIEW = anyOf(["测评|评测|开箱|联名|选琴"]);
+/** Song names that contain a performance word. */
+const SONG_NAMES = anyOf(
+  [
+    "浪人琵琶|琵琶行|琵琶语|赏月独奏|独奏[歌者]|人偶的八音盒|人形姫のオルゴール",
+  ],
+  "gu",
+);
+/** Title words for the playing itself or a score, not for an arrangement. */
+const PLAYING_TITLE = anyOf([
+  `翻[弹彈奏]|指弹|弹奏|彈奏|演奏版|弾いて|叩いて|扒|[谱譜]|计算器|計算器|penbeat|两支笔|[钢鋼]琴(?!版)|吉他(?!版)|贝斯|鼓|二胡|古筝|口琴|小提琴|手风琴|八音盒|music ?box|guitar|bass|drum|${A}tab${Z}|伴奏|纯音乐|【[^】]*琵琶`,
+]);
+/** A dance animation, written lyrics or a tuning credit: not a performance. */
+const DANCE_OR_LYRICS = anyOf([`mmd|填[词詞]`]);
+const TUNING_CREDIT = anyOf([
+  `(?:调音|調音|${A}tun(?:ing|er)) ?[:/](?! ?(?:降|升|drop|standard|half|[a-g]${Z}))`,
+]);
+/** In the title beside a voicebank, the voicebank's own song. */
+const ORIGINAL_SONG = anyOf(["原创|オリジナル"]);
 /** "feat. <voicebank>" in the title says that the voicebank sings. */
 const FEATURING = anyOf([String.raw`(?:feat|ft)\.? ?[^;]{0,30}`], "gu");
 const TUNED = anyOf([
-  `调教|调校|調教|调声|調声|调音师|翻调|${A}ustx?${Z}|vsqx?${Z}|synthesizer ?v|synth ?v|cevio|x ?studio|ace ?studio|${A}utau${Z}|无参`,
+  `调教|调校|調教|调声|調声|调音师|翻调|${A}ustx?${Z}|vsqx?${Z}|synthesizer ?v|synth ?v|cevio|x ?studio|ace ?studio|${A}utau${Z}|无参|${A}(?:ace|sv) ?cover`,
 ]);
 
 const SYNTH_ENGINE = anyOf([
@@ -156,12 +174,20 @@ const CONVERSION_WORDS = anyOf([
 const AI_TITLE = anyOf([
   String.raw`${A}ai(?![a-z虚の])[ \-]?[\u4e00-\u9fffa-z]|【[^】]*${A}ai${Z}[^】]*】|\[ai[^\]]*\]`,
 ]);
-/** "AI" that made or restored the pictures, not the voice. */
-const AI_PICTURES = anyOf([`${A}ai ?(?:修复|绘|动画|补帧|超分)`], "gu");
+/** "AI" that made the pictures, or the name of the virtual YouTuber Kizuna AI. */
+const NOT_AI_VOICE = anyOf(
+  [`${A}ai ?(?:修复|绘|动画|补帧|超分)|${A}kizuna ?ai${Z}`],
+  "gu",
+);
 const VOICEBANK =
-  "(?:洛天依|天依|言和|乐正绫|乐正龙牙|墨清弦|徵羽摩柯|星尘|海伊|苍穹|赤羽|诗岸|牧心|永夜|初音|ミク|miku|镜音|鏡音|巡音|kaito|meiko|gumi|重音|teto|テト|可不|星界|歌爱雪|flower|v ?flower|ia)";
+  "(?:洛天依|天依|言和|乐正绫|乐正龙牙|墨清弦|徵羽摩柯|星尘|海伊|苍穹|赤羽|诗岸|牧心|永夜|初音|ミク|miku|镜音|鏡音|巡音|kaito|meiko|gumi|重音|teto|テト|可不|星界|歌爱雪|鲤沅|めろう|merrow|flower|v ?flower|ia)";
+/** AIきりたん, also written without the "AI". きりたんぽ is a food. */
+const KIRITAN = "きりたん(?!ぽ)|切蒲英|kiritan";
+const KIRITAN_TITLE = anyOf([KIRITAN]);
 /** A real voicebank with "AI" in its name. */
-const AI_VOICEBANK = anyOf([`${VOICEBANK} ?ai${Z}|${A}ai ?${VOICEBANK}`]);
+const AI_VOICEBANK = anyOf([
+  `${VOICEBANK} ?ai${Z}|${A}ai ?${VOICEBANK}|${KIRITAN}`,
+]);
 /** Named together with AI singing, these mean a synthesizer, not conversion. */
 const SYNTH_SOFTWARE = anyOf([
   `neutrino|open ?utau|${A}svp${Z}|synth ?v|cevio|voisona|调教|调声`,
@@ -182,6 +208,8 @@ export function excludedKind(
   const tag = normalize(video.tag);
   const description = normalize(video.description);
   const titleAndTag = `${title} ; ${tag.replace(MUSIC_TAG, " ")}`;
+  // 人力 is a song cut together from recordings of a voice, and is collected.
+  if (titleAndTag.includes("人力")) return undefined;
   const text = `${titleAndTag} ; ${description}`;
   const everything = `${title} ; ${tag} ; ${description}`;
 
@@ -192,22 +220,30 @@ export function excludedKind(
 
   const namedInTitle = (part: string) =>
     NAME.test(withoutCampaigns(part)) || AMBIGUOUS_ENGINE.test(part);
+  const voicebankSongOrDance = () =>
+    !PLAYING_TITLE.test(title.replace(SONG_NAMES, " ")) &&
+    (AI_VOICEBANK.test(titleAndTag) ||
+      DANCE_OR_LYRICS.test(titleAndTag) ||
+      TUNING_CREDIT.test(`${title} ; ${description}`) ||
+      (ORIGINAL_SONG.test(title) && namedInTitle(title)));
 
   if (
     hasVocalSynthWord(withoutCampaigns(everything)) &&
-    PERFORMANCE.test(titleAndTag) &&
+    PERFORMANCE.test(titleAndTag.replace(SONG_NAMES, " ")) &&
     !HUMAN_SINGING.test(`${title} ; ${description}`) &&
     !SUNG.test(text.replace(ORIGINAL_CREDIT, " ")) &&
     !TUNED.test(text) &&
     !conversion &&
     !GEAR_REVIEW.test(title) &&
+    !KIRITAN_TITLE.test(title) &&
+    !voicebankSongOrDance() &&
     !(title.match(FEATURING) ?? []).some(namedInTitle)
   )
     return "instrumental";
 
   if (
     (conversion ||
-      (AI_TITLE.test(title.replace(AI_PICTURES, " ")) &&
+      (AI_TITLE.test(title.replace(NOT_AI_VOICE, " ")) &&
         !engine &&
         !AI_VOICEBANK.test(title))) &&
     !SYNTH_SOFTWARE.test(everything) &&
