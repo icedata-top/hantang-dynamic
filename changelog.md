@@ -10,6 +10,11 @@
   none for today. Previously rows that arrived after midnight in Beijing (16:00
   UTC) were stored but did not change the priority. `last_daily_record_date` is the
   date of the row used. Re-run `pnpm init-schema` to install both changes.
+- Resumes collection for a rejected video that passes when it is stored again.
+  Previously it was stored as passed but kept priority -1, so it was never
+  collected. Storing it now resets -1 to 0 in the same transaction, for single
+  videos and batches. Deleted videos stay disabled and other priorities are not
+  changed. Videos that an earlier version already stored as passed keep -1.
 - Keeps the saved feed position when the database fails, as for requests that
   get no answer, so the next cycle reads the same posts again. This covers a
   video dropped after its retries and a post that could not be saved, when the
