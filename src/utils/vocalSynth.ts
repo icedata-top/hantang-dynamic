@@ -164,6 +164,9 @@ const TUNED = anyOf([
 const SYNTH_ENGINE = anyOf([
   `synthesizer ?v|synth ?v${Z}|cevio|x ?studio|ace ?studio|ace虚拟歌姬|diffsinger|deepvocal|${A}utau${Z}|${A}muta|夢ノ結唱|梦之结唱|${A}ace${Z}`,
   `synthesize ?v${Z}|vocaloid ?6|${A}(?:vogen|nnsvs|enunu|maghni)`,
+  // An app that sings with a voice its user records. Its covers are kept unless
+  // conversion software is named too.
+  "歌叽歌叽",
 ]);
 const CONVERSION_SOFTWARE = anyOf([
   `so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源`,
@@ -176,9 +179,12 @@ const CONVERSION_WORDS = anyOf([
 const AI_TITLE = anyOf([
   String.raw`${A}ai(?![a-z虚の])[ \-]?[\u4e00-\u9fffa-z]|【[^】]*${A}ai${Z}[^】]*】|\[ai[^\]]*\]`,
 ]);
-/** "AI" that made the pictures, or the name of the virtual YouTuber Kizuna AI. */
+/**
+ * "AI" that made the pictures or wrote the lyrics, or the name of the virtual
+ * YouTuber Kizuna AI.
+ */
 const NOT_AI_VOICE = anyOf(
-  [`${A}ai ?(?:修复|绘|动画|补帧|超分)|${A}kizuna ?ai${Z}`],
+  [`${A}ai ?(?:修复|绘|动画|补帧|超分|填词|作词)|${A}kizuna ?ai${Z}`],
   "gu",
 );
 const VOICEBANK =
@@ -188,10 +194,11 @@ const KIRITAN = "きりたん(?!ぽ)|切蒲英|kiritan";
 const KIRITAN_TITLE = anyOf([KIRITAN]);
 /**
  * AI voicebanks that `VOICEBANK` misses: group and short names of 洛天依 and
- * others, and Synthesizer V voicebanks. A lone 洛 or 绫 must not be part of a
- * longer name: 洛琪希 and 绫波丽 are characters that voices are converted to.
+ * others, and voicebanks of Synthesizer V, ACE Studio and other engines. A lone
+ * 洛 or 绫 must not be part of a longer name: 洛琪希 and 绫波丽 are characters that
+ * voices are converted to.
  */
-const AI_VOICEBANK_ALIAS = String.raw`(?:南北组|言洛组?|龙墨|乐正兄妹|龙牙|清弦) ?ai${Z}|(?<![\u4e00-\u9fff])(?:言/?)?[洛绫](?:/?[洛绫言尘])* ?ai${Z}|${A}ai ?[洛绫](?![a-z\u4e00-\u9fff])|${A}saki ?ai${Z}|フリモメン ?ai${Z}`;
+const AI_VOICEBANK_ALIAS = String.raw`(?:南北组|言洛组?|龙墨|乐正兄妹|龙牙|清弦) ?ai${Z}|(?<![\u4e00-\u9fff])(?:言/?)?[洛绫](?:/?[洛绫言尘])* ?ai${Z}|${A}ai ?[洛绫](?![a-z\u4e00-\u9fff])|${A}saki ?ai${Z}|フリモメン ?ai${Z}|(?:起复|起礼) ?ai${Z}|起氏双子|${A}ai ?艾灵`;
 /** A real voicebank with "AI" in its name. */
 const AI_VOICEBANK = anyOf([
   `${VOICEBANK} ?ai${Z}|${A}ai ?${VOICEBANK}|${KIRITAN}|${AI_VOICEBANK_ALIAS}`,

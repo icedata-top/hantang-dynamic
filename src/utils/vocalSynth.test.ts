@@ -390,6 +390,52 @@ const kinds: [
     "【AI洛天依×中古汉语】洛天依用中古汉语为你朗诵《洛神赋》！",
     "古汉语;洛天依;朗诵;AI;语调教",
   ],
+  [
+    undefined,
+    "a synthetic cover whose lyrics an AI wrote",
+    "《舍得》，但是弱智AI填词",
+    "AI;AI续写;RWKV;舍得",
+    "原曲：王唯旖 - 舍得\n声库：青溯",
+  ],
+  [
+    undefined,
+    "the AI voicebank 起复",
+    "【起复AI】love is gone",
+    "虚拟歌手分享官;原创",
+    "演唱：起复\n调校：洛无尘P",
+  ],
+  [
+    undefined,
+    "the AI voicebank 起礼",
+    "【起礼AI】【风岬】《鱼》“当被世界抛弃的鱼儿，跃入被时间遗忘的浓雾”【2024虚拟歌姬调音赛AC034单品】",
+  ],
+  [
+    undefined,
+    "the AI voicebank pair 起氏双子",
+    "【起氏双子原创曲】生生恋【七夕贺曲】【AI虚拟歌姬】",
+    "AI;起氏双子;起礼;起复",
+  ],
+  [
+    undefined,
+    "the AI voicebank 艾灵",
+    "【AI艾灵原创】千秋一诺万里山峦，风雅颂人间",
+    "虚拟歌手;原创歌曲;AI;艾灵",
+    "调校：捉尾\n演唱：艾灵",
+  ],
+  [
+    undefined,
+    "an app that sings with a recorded voice",
+    "【虚拟小狐狸AI】岩石里的花【翻唱】",
+    "AI;翻唱;虚拟歌姬;歌叽歌叽",
+    "演唱：虚拟小狐狸AI-歌叽歌叽",
+  ],
+  [
+    "ai_voice_conversion",
+    "that app beside conversion software",
+    "【AI扇宝/歌叽歌叽】《快乐小孩》丁真版",
+    "扇宝;丁真;歌叽歌叽",
+    "使用软件：歌叽歌叽/\n翻唱：AI扇宝\n【AI扇宝】在线语音生成（GPT-SoVITS）",
+  ],
 ];
 
 for (const [kind, why, title, tag = "", description = ""] of kinds) {
@@ -399,3 +445,8 @@ for (const [kind, why, title, tag = "", description = ""] of kinds) {
     assert.equal(classifyVocalSynth(video) === "reject", kind !== undefined);
   });
 }
+
+test("no kind: an AI wrote the words of a voicebank's original song", () => {
+  const title = "【原创曲・从铮】（AI作词）不夜城";
+  assert.equal(excludedKind({ title, tag: "", description: "" }), undefined);
+});
