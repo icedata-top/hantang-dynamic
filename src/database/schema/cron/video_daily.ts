@@ -3,11 +3,13 @@ import { config } from "../../../config/index.js";
 import { logger } from "../../../utils/logger.js";
 import { VIDEO_DAILY_SYNC_BATCH_SIZE } from "../../videoDaily.js";
 
-// every day at UTC 21:30 (Beijing 05:30)
+// Every hour from UTC 02:30 to 22:30 (Beijing 10:30 to 06:30), so rows the
+// crawler writes late are picked up by the next run.
 // Insert-only: copies keys missing from video_daily and never updates existing
-// rows, matching the manual --backfill-video-daily worker. The scheduled run
-// copies the whole source and truncates it once its row count is unchanged
-// since the pre-copy snapshot.
+// rows, matching the manual --backfill-video-daily worker. Runs from UTC 02:30
+// to 11:30 copy the whole source and truncate it once its row count is
+// unchanged since the pre-copy snapshot. Later runs overlap the crawl, where a
+// truncate could drop rows written after the final count, so they only copy.
 export async function initCronVideoDaily(
   pool: Pool,
   schema: string,
@@ -268,13 +270,13 @@ export async function initCronVideoDaily(
     await pool.query(`
       SELECT cron.schedule(
         'sync_video_daily_from_mysql',
-        '30 21 * * *',
+        '30 2-22 * * *',
         $$
         CALL "${schema}".sync_video_daily_from_mysql(
           (CURRENT_TIMESTAMP AT TIME ZONE '${businessTimezone}')::date - 2,
           (CURRENT_TIMESTAMP AT TIME ZONE '${businessTimezone}')::date,
           ${VIDEO_DAILY_SYNC_BATCH_SIZE},
-          true
+          extract(hour FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC') BETWEEN 2 AND 11
         )
         $$
       )

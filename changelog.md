@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Runs the `video_daily` copy from MySQL every hour from 02:30 to 22:30 UTC
+  instead of once a day at 21:30, so videos the crawler writes after a run get
+  their sampling priority from the next one. Only the runs from 02:30 to 11:30
+  UTC empty the MySQL table; the later ones overlap the crawl and only copy.
+- Refreshes the sampling priority from yesterday's daily row when a video has
+  none for today. Previously rows that arrived after midnight in Beijing (16:00
+  UTC) were stored but did not change the priority. `last_daily_record_date` is the
+  date of the row used. Re-run `pnpm init-schema` to install both changes.
 - Keeps the saved feed position when the database fails, as for requests that
   get no answer, so the next cycle reads the same posts again. This covers a
   video dropped after its retries and a post that could not be saved, when the

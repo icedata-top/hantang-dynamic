@@ -75,7 +75,11 @@ cycle deadline stops the whole cycle. The next cycle starts approximately 15
 minutes after the previous cycle began and obtains new snapshots.
 
 Daily inserts also refresh state through the `video_daily` trigger. This updates
-priority and due time; it does not insert minute samples directly.
+priority and due time; it does not insert minute samples directly. A video
+without a row for the current business date is measured from yesterday's row,
+against the rows one and seven days before it, so rows that arrive after the
+date change still count. `last_daily_record_date` holds the date of the row
+used.
 
 When authoritative video detail handling confirms deletion or unavailability,
 an existing active row is made inactive with `priority = -1` and no next due

@@ -29,9 +29,10 @@ test("daily sync inserts missing keys only, one fixed-date TimescaleDB chunk at 
     procedureSql.replace(/\s+/g, " "),
     /SELECT DISTINCT ON \(source\.aid\) source\.record_date, source\.aid, source\.coin, source\.favorite, source\.danmaku, source\."view", source\.reply, source\.share, source\."like" FROM "hantang_dynamic"\.mysql_video_daily AS source WHERE source\.record_date = v_record_date ORDER BY source\.aid, source\."view" ASC NULLS LAST, source\.coin ASC NULLS LAST, source\.favorite ASC NULLS LAST, source\.danmaku ASC NULLS LAST, source\.reply ASC NULLS LAST, source\.share ASC NULLS LAST, source\."like" ASC NULLS LAST/,
   );
+  assert.match(queries[3] ?? "", /'30 2-22 \* \* \*'/);
   assert.match(
     queries[3] ?? "",
-    /sync_video_daily_from_mysql\([\s\S]*?50000,\s*true\s*\)/,
+    /sync_video_daily_from_mysql\([\s\S]*?50000,\s*extract\(hour FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC'\) BETWEEN 2 AND 11\s*\)/,
   );
   const insertSql = procedureSql.match(
     /EXECUTE \$sync_insert\$([\s\S]*?)\$sync_insert\$ USING v_record_date;/,
