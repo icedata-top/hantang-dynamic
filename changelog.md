@@ -50,6 +50,9 @@
   conversion covers to the MySQL table, even when they name a voicebank. They are
   still stored in PostgreSQL and notified, and rows already in MySQL are not
   changed. Keyword tests decide, so a few sung videos are left out too.
+- Recognizes TuneLab as a singing-synthesis editor, like the other engines, in
+  the virtual-singer trace check and in the rules for the MySQL table. Only the
+  solid spelling counts, not "Tune Lab". The type check is unchanged.
 - Adds `whitelist.video.tid_v2` (environment variable `TID_V2_WHITE_LIST`,
   default empty). A video whose `tid_v2` is listed passes the type check even
   when its type is not in `whitelist.video.type_ids`. Listed types pass as

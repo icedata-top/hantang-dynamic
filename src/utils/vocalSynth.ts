@@ -50,7 +50,7 @@ const MUSIC_TAG = /发现《[^;]*》/gu;
 
 /** Unambiguous engine, voicebank and community names. */
 const NAMES = [
-  `(?<!人力)vocaloid|ボーカロイド|ボカロ|術力口|术力口|术曲|${A}v家|${A}中v${Z}|${A}v曲`,
+  `tunelab|(?<!人力)vocaloid|ボーカロイド|ボカロ|術力口|术力口|术曲|${A}v家|${A}中v${Z}|${A}v曲`,
   `${A}(?:open)?utau${Z}|${A}utau|${A}cevio|voicevox|voiceroid|voisona|synthesizer ?v|${A}synth ?- ?v|${A}synthv|${A}sv ?studio|${A}ace ?studio|ace虚拟歌姬`,
   `deepvocal|niaoniao|袅袅|diffsinger|x ?studio(?=${ANY}{0,12}(?:歌手|虚拟|ai))|${A}vsinger|${A}vsqx?${Z}|alter/?ego|${A}vocalo${Z}|vocarock|voca ?nico|ボカコレ`,
   String.raw`嫣汐|${A}muta${Z}(?=${ANY}{0,40}(?:填词|中文曲|歌|曲|翻))|${A}sinsy${Z}|${A}neutrino${Z}(?=${ANY}{0,30}(?:no\.|歌|めろう|きりたん|merrow))|战音lorra|${A}voicepeak${Z}|雨歌エル|synthsizer ?v|synthesizerv|feat\.? ?星界|歌声合成|歌聲合成|合成音声|音声合成|无参调教|無参調教|翻调|跨语种调教|网易天音`,
@@ -101,7 +101,7 @@ const CREDIT = anyOf([
   `(?:(?<!原)演唱|(?<!原)歌手|歌者|(?<!原)vocal|(?<!原)唱|歌|软件|软體|工具|声源|声库|音源|引擎|调声软件|应用|调校|调教)[${SPACE}]*[:：/]?[${SPACE}]*[^:：]{0,18}?(?:${NAMES.join("|")})`,
 ]);
 const SOFTWARE = anyOf([
-  `ace虚拟歌姬|ace ?studio|x ?studio|vsqx?|synthv|synthesizer ?v|cevio|${A}ustx?${Z}`,
+  `tunelab|ace虚拟歌姬|ace ?studio|x ?studio|vsqx?|synthv|synthesizer ?v|cevio|${A}ustx?${Z}`,
 ]);
 
 /** Field of the old upload form, present whether or not a voice was tuned. */
@@ -161,11 +161,11 @@ const ORIGINAL_SONG = anyOf(["原创|オリジナル"]);
 /** "feat. <voicebank>" in the title says that the voicebank sings. */
 const FEATURING = anyOf([String.raw`(?:feat|ft)\.? ?[^;]{0,30}`], "gu");
 const TUNED = anyOf([
-  `调教|调校|調教|调声|調声|调音师|翻调|${A}ustx?${Z}|vsqx?${Z}|synthesizer ?v|synth ?v|cevio|x ?studio|ace ?studio|${A}utau${Z}|无参|${A}(?:ace|sv) ?cover`,
+  `tunelab|调教|调校|調教|调声|調声|调音师|翻调|${A}ustx?${Z}|vsqx?${Z}|synthesizer ?v|synth ?v|cevio|x ?studio|ace ?studio|${A}utau${Z}|无参|${A}(?:ace|sv) ?cover`,
 ]);
 
 const SYNTH_ENGINE = anyOf([
-  `synthesizer ?v|synth ?v${Z}|cevio|x ?studio|ace ?studio|ace虚拟歌姬|diffsinger|deepvocal|${A}utau${Z}|${A}muta|夢ノ結唱|梦之结唱|${A}ace${Z}`,
+  `tunelab|synthesizer ?v|synth ?v${Z}|cevio|x ?studio|ace ?studio|ace虚拟歌姬|diffsinger|deepvocal|${A}utau${Z}|${A}muta|夢ノ結唱|梦之结唱|${A}ace${Z}`,
   `synthesize ?v${Z}|vocaloid ?6|${A}(?:vogen|nnsvs|enunu|maghni)`,
   // An app that sings with a voice its user records. Its covers are kept unless
   // conversion software is named too.
