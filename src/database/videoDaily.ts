@@ -1,7 +1,10 @@
 import type { Pool } from "pg";
 import type { DailyCollectionCandidate } from "../types/models/minute.js";
 
-export const VIDEO_DAILY_SYNC_BATCH_SIZE = 50_000;
+// Each batch of the video_daily sync job keeps the collection state rows it
+// refreshes locked until it commits, and minute sampling waits for those rows,
+// so batches stay small.
+export const VIDEO_DAILY_SYNC_BATCH_SIZE = 5_000;
 
 function mapCandidate(row: Record<string, unknown>): DailyCollectionCandidate {
   return {

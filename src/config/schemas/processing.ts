@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { numberListValue } from "./whitelist";
 
 // Content processing features and filtering
 export const processingSchema = z.object({
@@ -13,6 +14,8 @@ export const processingSchema = z.object({
   }),
   filtering: z.object({
     contentBlacklist: z.array(z.string()).default([]),
+    traceRequiredTidV2: z.array(z.number().int()).default([]),
+    traceRequiredTypeIds: z.array(z.number().int()).default([]),
   }),
 });
 
@@ -80,6 +83,20 @@ export function createProcessingConfig(
         typeof contentBlacklist === "string"
           ? contentBlacklist.split(",").map((entry) => entry.trim())
           : contentBlacklist,
+      traceRequiredTidV2: numberListValue(
+        getConfigValue(
+          ["processing", "filtering", "trace_required_tid_v2"],
+          "TRACE_REQUIRED_TID_V2_LIST",
+          [],
+        ),
+      ) as number[],
+      traceRequiredTypeIds: numberListValue(
+        getConfigValue(
+          ["processing", "filtering", "trace_required_type_ids"],
+          "TRACE_REQUIRED_TYPE_ID_LIST",
+          [],
+        ),
+      ) as number[],
     },
   };
 }

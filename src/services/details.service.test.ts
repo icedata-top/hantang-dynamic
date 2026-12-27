@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import axios, { type AxiosAdapter, AxiosError } from "axios";
+import type { Pool } from "pg";
 import { webInterfaceClient, webInterfaceDirectClient } from "../api/client";
 import { config } from "../config";
 import { Database } from "../database";
+import { markVideoProcessedWithCollectionState } from "../database/videos";
 import type { BiliDynamicCard } from "../types";
 import type {
   BiliVideoDetailDataForProcessing,
@@ -591,3 +593,87 @@ for (const proxy of [true, false]) {
     }
   });
 }
+
+test("matched songs reach the filter and not the stored row", async () => {
+  const database = Database.getInstance();
+  const original = database.markVideoProcessedWithCollectionState;
+  const filtering = config.processing.filtering;
+  const savedZones = filtering.traceRequiredTidV2;
+  const written: unknown[] = [];
+  let verdict: boolean | undefined;
+  const pool = {
+    connect: async () => ({
+      query: async (_sql: string, values?: unknown[]) => {
+        written.push(...(values ?? []));
+        return { rows: [{ aid: "42" }], rowCount: 1 };
+      },
+      release: () => {},
+    }),
+  } as unknown as Pool;
+  database.markVideoProcessedWithCollectionState = async (stored, filtered) => {
+    verdict = filtered;
+    await markVideoProcessedWithCollectionState(pool, stored, filtered);
+  };
+  filtering.traceRequiredTidV2 = [2037];
+  const detailData = (tags: unknown[]) =>
+    ({
+      View: {
+        aid: 42n,
+        bvid: "BV1test",
+        owner: { mid: 7n },
+        tid: 47,
+        tid_v2: 2037,
+        title: "【手书】短动画",
+        desc: "",
+        pic: "",
+        pubdate: 1,
+        ctime: 1,
+        copyright: 1,
+      },
+      Card: { card: {} },
+      Tags: [
+        {
+          tag_type: "old_channel",
+          tag_id: 608,
+          tag_name: "手书",
+          jump_url: "",
+          music_id: "",
+        },
+        ...tags,
+      ],
+    }) as unknown as BiliVideoDetailDataForProcessing;
+  const matchedSong = {
+    tag_type: "bgm",
+    tag_id: 0,
+    tag_name: "发现《超主人公》",
+    jump_url: "",
+    music_id: "MA495526188006016968",
+  };
+
+  try {
+    const service = new DetailsService();
+    const options = {
+      storeOwner: false,
+      processRelated: false,
+      enrichRelatedMetadata: false,
+    };
+    await service.processFetchedVideoDetail(42, detailData([]), options);
+    assert.equal(verdict, false);
+    written.length = 0;
+
+    await service.processFetchedVideoDetail(
+      42,
+      detailData([matchedSong]),
+      options,
+    );
+    assert.equal(verdict, true);
+    assert.ok(written.includes("手书"));
+    assert.doesNotMatch(
+      JSON.stringify(written, (_, v) => (typeof v === "bigint" ? `${v}` : v)),
+      /超主人公/,
+    );
+  } finally {
+    filtering.traceRequiredTidV2 = savedZones;
+    database.markVideoProcessedWithCollectionState = original;
+  }
+});

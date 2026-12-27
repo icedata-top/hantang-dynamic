@@ -139,6 +139,21 @@ function parseTagSnapshot(value: unknown): {
   };
 }
 
+/** Songs that bilibili matched to the audio, from its `发现《…》` tags. */
+function parseMatchedSongs(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) =>
+    typeof item === "object" &&
+    item !== null &&
+    "tag_type" in item &&
+    item.tag_type === "bgm" &&
+    "tag_name" in item &&
+    typeof item.tag_name === "string"
+      ? [item.tag_name.replace(/^发现《/u, "").replace(/》+$/u, "")]
+      : [],
+  );
+}
+
 export class DetailsService {
   private rateLimiter: RateLimiter;
   private db: Database;
@@ -520,6 +535,7 @@ export class DetailsService {
       tag_new: tagSnapshot ? tagNames : undefined,
       tagSnapshot: tagSnapshot?.tags,
       participle: detailData.participle,
+      matchedSongs: parseMatchedSongs(detailData.Tags),
       pubdate: view.pubdate,
       ctime: view.ctime,
       is_deleted: false,

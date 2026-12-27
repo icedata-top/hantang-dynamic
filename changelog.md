@@ -75,6 +75,20 @@ Changes:
   videos, but only where the stored value is missing or 0.
 - The related-video `pid_v2` whitelist is read from the database for each
   collection run, so edits apply without a restart.
+- Adds `processing.filtering.trace_required_tid_v2` and
+  `trace_required_type_ids` (environment variables `TRACE_REQUIRED_TID_V2_LIST`
+  and `TRACE_REQUIRED_TYPE_ID_LIST`, both empty by default). In the listed zones,
+  a video is rejected at intake when its title, tags, description and matched
+  songs show nothing about a virtual singer. `tid_v2` decides the zone;
+  `type_id` is used only when it is missing or 0. Videos already stored are not
+  re-evaluated unless they are refetched. The export rule is unchanged.
+- Makes the daily refresh of sampling priorities faster, with the same results.
+  Its time grew with the square of the batch size, and the rows it was updating
+  stayed locked meanwhile, which held up minute sampling. Re-run
+  `pnpm init-schema` to install it.
+- Commits the `video_daily` copy every 5,000 rows instead of 50,000, so minute
+  sampling waits less for the videos that are being refreshed. Re-run
+  `pnpm init-schema` to install the updated job.
 - Warns when the daily refresh of sampling priorities reaches too few videos.
   While minute sampling is enabled, the service checks at 04:00 UTC and sends a
   warning when fewer than 90% of the videos refreshed in the last 7 days were

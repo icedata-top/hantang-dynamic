@@ -108,6 +108,9 @@ max_recommendation_depth = 1
 [processing.filtering]
 # Content filtering settings
 content_blacklist = []         # Array of content blacklist keywords
+# Zones where a video needs a trace of a virtual singer; env: TRACE_REQUIRED_TID_V2_LIST, TRACE_REQUIRED_TYPE_ID_LIST
+# trace_required_tid_v2 = [2016, 2021, 2024, 2025, 2026, 2027, 2037]  # by tid_v2
+# trace_required_type_ids = [28, 47, 59, 130, 244]                    # by type_id, for videos without tid_v2
 
 [whitelist.video]
 # type_ids also seeds the tid_v1 list of collection_whitelist when init-schema first creates it; edit that table instead

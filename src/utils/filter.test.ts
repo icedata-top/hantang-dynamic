@@ -16,6 +16,8 @@ type Rules = {
   copyrightTypes?: number[];
   contentKeywords?: string[];
   contentBlacklist?: string[];
+  traceRequiredTidV2?: number[];
+  traceRequiredTypeIds?: number[];
 };
 
 async function passes(rules: Rules, videoData: VideoData): Promise<boolean> {
@@ -28,12 +30,16 @@ async function passes(rules: Rules, videoData: VideoData): Promise<boolean> {
     copyrightTypes: video.copyrightTypes,
     contentKeywords: video.contentKeywords,
     contentBlacklist: filtering.contentBlacklist,
+    traceRequiredTidV2: filtering.traceRequiredTidV2,
+    traceRequiredTypeIds: filtering.traceRequiredTypeIds,
   };
   video.typeIds = rules.typeIds ?? [];
   video.tidV2 = rules.tidV2 ?? [];
   video.copyrightTypes = rules.copyrightTypes ?? [];
   video.contentKeywords = rules.contentKeywords ?? [];
   filtering.contentBlacklist = rules.contentBlacklist ?? [];
+  filtering.traceRequiredTidV2 = rules.traceRequiredTidV2 ?? [];
+  filtering.traceRequiredTypeIds = rules.traceRequiredTypeIds ?? [];
   try {
     return (await filterVideo(videoData)) !== null;
   } finally {
@@ -42,6 +48,8 @@ async function passes(rules: Rules, videoData: VideoData): Promise<boolean> {
     video.copyrightTypes = saved.copyrightTypes;
     video.contentKeywords = saved.contentKeywords;
     filtering.contentBlacklist = saved.contentBlacklist;
+    filtering.traceRequiredTidV2 = saved.traceRequiredTidV2;
+    filtering.traceRequiredTypeIds = saved.traceRequiredTypeIds;
   }
 }
 
@@ -186,4 +194,55 @@ test("tid_v2 list: copyright and blacklist still apply to a listed tid_v2", asyn
     await passes(rules, makeVideo({ ...video, title: "spam" })),
     false,
   );
+});
+
+const TRACE_RULES = {
+  traceRequiredTidV2: [2016, 2037],
+  traceRequiredTypeIds: [28],
+};
+
+test("trace rule: tid_v2 decides the zone over type_id", async () => {
+  assert.equal(
+    await passes(TRACE_RULES, makeVideo({ type_id: 30, tid_v2: 2016 })),
+    false,
+  );
+  assert.equal(
+    await passes(TRACE_RULES, makeVideo({ type_id: 28, tid_v2: 2022 })),
+    true,
+  );
+});
+
+test("trace rule: type_id decides the zone when tid_v2 is missing or 0", async () => {
+  for (const tid_v2 of [undefined, 0]) {
+    assert.equal(
+      await passes(TRACE_RULES, makeVideo({ type_id: 28, tid_v2 })),
+      false,
+    );
+    assert.equal(
+      await passes(TRACE_RULES, makeVideo({ type_id: 30, tid_v2 })),
+      true,
+    );
+  }
+});
+
+test("trace rule: a video with a trace passes a listed zone", async () => {
+  const video = { type_id: 28, tid_v2: 2016 };
+  for (const overrides of [
+    { title: "洛天依原创曲" },
+    { title: "【人力】某角色唱歌" },
+    { matchedSongs: ["超主人公"] },
+    { title: "初音ミク 钢琴演奏" },
+  ]) {
+    assert.equal(
+      await passes(TRACE_RULES, makeVideo({ ...video, ...overrides })),
+      true,
+      JSON.stringify(overrides),
+    );
+  }
+});
+
+test("trace rule: empty lists change nothing", async () => {
+  for (const tid_v2 of [2016, 2022, 0, undefined]) {
+    assert.equal(await passes({}, makeVideo({ type_id: 28, tid_v2 })), true);
+  }
 });

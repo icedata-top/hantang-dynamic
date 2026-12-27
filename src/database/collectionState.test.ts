@@ -159,6 +159,30 @@ test("daily refresh falls back to yesterday's row and stores the date it used", 
   );
 });
 
+test("daily refresh does not search the batch again for each existing row", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const refreshSql =
+    queries.find((sql) =>
+      sql.includes(
+        "CREATE OR REPLACE FUNCTION fn_refresh_video_collection_state_from_daily",
+      ),
+    ) ?? "";
+  assert.match(
+    refreshSql,
+    /fn_video_collection_crossed_gate_value\(\s*EXCLUDED\.last_view - EXCLUDED\.latest_daily_delta, EXCLUDED\.last_view\s*\)/,
+  );
+  assert.doesNotMatch(refreshSql, /c\.aid = EXCLUDED\.aid/);
+});
+
 test("suppressed samples advance latest observation without inserting history", async () => {
   let query = "";
   let values: unknown[] | undefined;

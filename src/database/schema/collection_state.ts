@@ -675,10 +675,10 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         subtitle_state         = fn_next_subtitle_state(
           video_collection_state.subtitle_state,
           COALESCE(greatest(EXCLUDED.last_view, video_collection_state.last_view), EXCLUDED.last_view, video_collection_state.last_view),
-          (
-            SELECT c.crossed_gate
-            FROM calculated c
-            WHERE c.aid = EXCLUDED.aid
+          -- The gate this row crossed, from its own values. Looking it up in
+          -- calculated would scan the whole batch once per conflicting row.
+          fn_video_collection_crossed_gate_value(
+            EXCLUDED.last_view - EXCLUDED.latest_daily_delta, EXCLUDED.last_view
           )
         ),
         updated_at             = p_now;

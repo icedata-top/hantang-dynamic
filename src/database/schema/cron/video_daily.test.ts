@@ -32,7 +32,7 @@ test("daily sync inserts missing keys only, one fixed-date TimescaleDB chunk at 
   assert.match(queries[3] ?? "", /'30 2-22 \* \* \*'/);
   assert.match(
     queries[3] ?? "",
-    /sync_video_daily_from_mysql\([\s\S]*?50000,\s*extract\(hour FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC'\) BETWEEN 2 AND 11\s*\)/,
+    /sync_video_daily_from_mysql\([\s\S]*?\s5000,\s*extract\(hour FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC'\) BETWEEN 2 AND 11\s*\)/,
   );
   const insertSql = procedureSql.match(
     /EXECUTE \$sync_insert\$([\s\S]*?)\$sync_insert\$ USING v_record_date;/,
