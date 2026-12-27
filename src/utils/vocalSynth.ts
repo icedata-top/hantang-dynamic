@@ -112,6 +112,8 @@ const UPLOAD_FORM = anyOf(
 const TUNING = anyOf(["调教|调校|調声|调声|声库|音源配布|ust配布"]);
 const VIRTUAL_SINGER = anyOf(["虚拟歌姬|ai歌姬"]);
 
+/** `tid_v2` of the VOCALOID zone. */
+const VOCAL_SYNTH_TID_V2 = 2022;
 /** `type_id` of the category VOCALOID·UTAU. */
 const VOCAL_SYNTH_TYPE = 30;
 
@@ -276,10 +278,16 @@ export function excludedKind(
  * - `reject`: no evidence, or a kind that `excludedKind` names.
  */
 export function classifyVocalSynth(
-  video: Pick<VideoData, "type_id" | "title" | "tag" | "description">,
+  video: Pick<
+    VideoData,
+    "tid_v2" | "type_id" | "title" | "tag" | "description"
+  >,
 ): "accept" | "unsure" | "reject" {
   if (excludedKind(video)) return "reject";
-  const inCategory = video.type_id === VOCAL_SYNTH_TYPE;
+  // type_id names the zone only when there is no tid_v2.
+  const inCategory = video.tid_v2
+    ? video.tid_v2 === VOCAL_SYNTH_TID_V2
+    : video.type_id === VOCAL_SYNTH_TYPE;
   const title = normalize(video.title);
   const titleAndTag = `${title} ; ${normalize(video.tag)}`;
   const description = normalize(video.description);
@@ -384,7 +392,7 @@ const isVirtualSingerSong = (name: string) =>
 export function lacksVirtualSingerTrace(
   video: Pick<
     VideoData,
-    "type_id" | "title" | "tag" | "description" | "matchedSongs"
+    "tid_v2" | "type_id" | "title" | "tag" | "description" | "matchedSongs"
   >,
 ): boolean {
   if (excludedKind(video) || classifyVocalSynth(video) !== "reject")

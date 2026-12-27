@@ -853,8 +853,8 @@ export async function getUnexportedVideos(
   },
 ): Promise<(ExportedVideo & StoredPosition)[]> {
   const { rows } = await pool.query(
-    `SELECT aid, bvid, pubdate, title, description, tag, pic, type_id, user_id,
-            created_at::text AS created_at
+    `SELECT aid, bvid, pubdate, title, description, tag, pic, type_id, tid_v2,
+            user_id, created_at::text AS created_at
      FROM processed_videos AS video
      WHERE is_filtered
        AND is_deleted IS NOT TRUE
@@ -883,6 +883,7 @@ export async function getUnexportedVideos(
     tag: row.tag,
     pic: row.pic,
     type_id: row.type_id,
+    tid_v2: row.tid_v2,
     user_id: BigInt(row.user_id),
     created_at: row.created_at,
   }));

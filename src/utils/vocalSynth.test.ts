@@ -11,6 +11,7 @@ const cases: [
   why: string,
   video: {
     type_id?: number;
+    tid_v2?: number;
     title?: string;
     tag?: string;
     description?: string;
@@ -57,6 +58,21 @@ const cases: [
   ],
   ["accept", "ambiguous engine in the category", { type_id: 30, title: "ACE" }],
   ["reject", "ambiguous engine elsewhere", { title: "ACE" }],
+  [
+    "accept",
+    "VOCALOID zone by tid_v2, whatever the type",
+    { tid_v2: 2022, title: "ACE" },
+  ],
+  [
+    "accept",
+    "VOCALOID type beside a tid_v2 of 0",
+    { type_id: 30, tid_v2: 0, title: "ACE" },
+  ],
+  [
+    "reject",
+    "another tid_v2 zone despite the VOCALOID type",
+    { type_id: 30, tid_v2: 2027, title: "ACE" },
+  ],
   ["accept", "tuning in the category", { type_id: 30, title: "渣调教" }],
   [
     "reject",

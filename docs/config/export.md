@@ -30,11 +30,12 @@ Leave MySQL export disabled unless all connection fields are configured.
 
 ## Which videos are written
 
-Passing the filter is not enough: the title, tags, description and type must also
-show that the video is about vocal synthesis. Videos that name a voicebank,
-engine or the community are written, and so are uncertain ones, such as a cover
-that only names a known producer. Campaign names like `让虚拟歌手为你唱` and the
-automatic `发现《...》` music tag do not count.
+Passing the filter is not enough: the title, tags, description and zone must also
+show that the video is about vocal synthesis. A video is in the VOCALOID zone when
+its `tid_v2` is 2022; `type_id` 30 decides only when `tid_v2` is missing or 0.
+Videos that name a voicebank, engine or the community are written, and so are
+uncertain ones, such as a cover that only names a known producer. Campaign names
+like `让虚拟歌手为你唱` and the automatic `发现《...》` music tag do not count.
 
 Two kinds of video are not written even when they name a voicebank:
 
