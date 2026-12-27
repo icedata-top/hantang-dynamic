@@ -25,7 +25,9 @@ it. The `sync_video_daily_from_mysql` cron job runs every hour from 02:30 to
 crawler writes late are picked up by the next run. Runs from 02:30 to 11:30 UTC
 copy every source date and then run `TRUNCATE` on the `mysql_video_daily`
 foreign table. The later runs overlap the crawl: they copy the last three dates
-and leave the source as it is. A pruning run truncates only when:
+and leave the source as it is. The job commits every 5,000 rows, because minute
+sampling waits for the collection state rows of a batch until its commit. A
+pruning run truncates only when:
 
 - every source row has a `record_date`;
 - every date's target row count is at least the number of source keys staged

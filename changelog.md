@@ -6,6 +6,9 @@
   Its time grew with the square of the batch size, and the rows it was updating
   stayed locked meanwhile, which held up minute sampling. Re-run
   `pnpm init-schema` to install it.
+- Commits the `video_daily` copy every 5,000 rows instead of 50,000, so minute
+  sampling waits less for the videos that are being refreshed. Re-run
+  `pnpm init-schema` to install the updated job.
 - Warns when the daily refresh of sampling priorities reaches too few videos.
   While minute sampling is enabled, the service checks at 04:00 UTC and sends a
   warning when fewer than 90% of the videos refreshed in the last 7 days were
