@@ -163,12 +163,14 @@ const TUNED = anyOf([
 
 const SYNTH_ENGINE = anyOf([
   `synthesizer ?v|synth ?v${Z}|cevio|x ?studio|ace ?studio|ace虚拟歌姬|diffsinger|deepvocal|${A}utau${Z}|${A}muta|夢ノ結唱|梦之结唱|${A}ace${Z}`,
+  `synthesize ?v${Z}|vocaloid ?6|${A}(?:vogen|nnsvs|enunu|maghni)`,
 ]);
 const CONVERSION_SOFTWARE = anyOf([
   `so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源`,
 ]);
 const CONVERSION_WORDS = anyOf([
-  `ai ?翻唱|ai ?cover|ai ?翻调|so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源|声源 ?: ?${ANY}{0,20}cv`,
+  // "Mai" is a voicebank, whose last letters are not "AI".
+  `(?<!${A}m)ai ?(?:翻唱|cover|翻调)|so-?vits|${A}(?:rvc|ddsp|vits)${Z}|${A}svc${Z}|音色(?:转换|替换)|声音克隆|声线模型|推理(?:音源|源|步数)|输入源|声源 ?: ?${ANY}{0,20}cv`,
 ]);
 /** A title such as "AI<singer>" or "【AI ...】". */
 const AI_TITLE = anyOf([
@@ -184,9 +186,15 @@ const VOICEBANK =
 /** AIきりたん, also written without the "AI". きりたんぽ is a food. */
 const KIRITAN = "きりたん(?!ぽ)|切蒲英|kiritan";
 const KIRITAN_TITLE = anyOf([KIRITAN]);
+/**
+ * AI voicebanks that `VOICEBANK` misses: group and short names of 洛天依 and
+ * others, and Synthesizer V voicebanks. A lone 洛 or 绫 must not be part of a
+ * longer name: 洛琪希 and 绫波丽 are characters that voices are converted to.
+ */
+const AI_VOICEBANK_ALIAS = String.raw`(?:南北组|言洛组?|龙墨|乐正兄妹|龙牙|清弦) ?ai${Z}|(?<![\u4e00-\u9fff])(?:言/?)?[洛绫](?:/?[洛绫言尘])* ?ai${Z}|${A}ai ?[洛绫](?![a-z\u4e00-\u9fff])|${A}saki ?ai${Z}|フリモメン ?ai${Z}`;
 /** A real voicebank with "AI" in its name. */
 const AI_VOICEBANK = anyOf([
-  `${VOICEBANK} ?ai${Z}|${A}ai ?${VOICEBANK}|${KIRITAN}`,
+  `${VOICEBANK} ?ai${Z}|${A}ai ?${VOICEBANK}|${KIRITAN}|${AI_VOICEBANK_ALIAS}`,
 ]);
 /** Named together with AI singing, these mean a synthesizer, not conversion. */
 const SYNTH_SOFTWARE = anyOf([
