@@ -1,4 +1,5 @@
 import type { VideoData } from "../types";
+import songTitles from "./songTitles.json";
 
 /**
  * Decides from the stored text whether a video is about vocal synthesis
@@ -316,4 +317,89 @@ export function classifyVocalSynth(
     return inCategory && AMBIGUOUS_ENGINE.test(text) ? "accept" : "reject";
   }
   return "reject";
+}
+
+/*
+ * Intake from zones that are not about virtual singers asks for a trace of one.
+ * Wrongly rejecting a song costs more than keeping an unrelated video, so the
+ * marks below are looser than the evidence `classifyVocalSynth` accepts.
+ */
+
+/** Engine and voicebank names that are also everyday words. */
+const EVERYDAY_NAME = "(?:星尘|星塵|赤羽|苍穹|蒼穹|永夜|海伊|牧心|默辰)";
+/** An everyday-word name on a singer or software line, or beside an engine. */
+const EVERYDAY_NAME_CREDIT = anyOf([
+  String.raw`(?:(?<!原)演唱|(?<!原)歌手|歌姬|歌者|(?<!原)vocal|(?<!原)唱|(?<![原词作])歌|声库|音源|声源|引擎|软件)[ \t]*[:/][ \t]*@?[^\n:/;,]{0,12}?${EVERYDAY_NAME}`,
+  `${A}(?:sv|ace|utau|x ?studio|cevio) ?${EVERYDAY_NAME}`,
+  `${EVERYDAY_NAME} ?(?:sv${Z}|ai${Z})`,
+]);
+/** "Synthesizer V" as it is often misspelt. */
+const MISSPELT_ENGINE = anyOf([
+  `${A}s[iy]nt?h?[a-z]{0,3}[sz][a-z]{0,4}r ?v${Z}`,
+]);
+/** The technique of cutting a song together from recordings of a voice. */
+const CUT_UP_WORD = anyOf([
+  "人力(?!资源|車|车|发电|成本|物力)|活字(?:乱|亂|印)刷?",
+]);
+/** Voices of memes and cartoon characters, made to sing other songs. */
+const MEME_VOICE = anyOf([
+  `哈基米|曼波|咕咕嘎嘎|凑企鹅|叮咚鸡|王小桃|耄耋|鹅企|🐧|音 ?mad|otomad|鬼畜|电棍|原曲不使用|葛平|${A}otto(?!man)`,
+]);
+/** Voicebanks that the name patterns lack. */
+const MORE_VOICEBANKS = anyOf(["彩澄|デフォ子"]);
+/** The description names the video that this one is based on. */
+const SOURCE_VIDEO = anyOf([
+  String.raw`(?:本家|原曲|原版|原作|原创|原：|bgm|参考|描改自)[^\n]{0,20}?(?:bv1[0-9a-z]{9}|${A}sm\p{Nd}{6,}|youtu)`,
+]);
+/** An original for the voicebank 永夜, or a lyric-writing entry. */
+const SONG_WRITING = anyOf(["永夜原创|填词向"]);
+
+const SONG_TITLES = new Set(songTitles);
+const BRACKETED = /[([【（〔［][^)\]】）〕］]*[)\]】）〕］]/gu;
+const SUBTITLE_SEPARATOR = new RegExp(`[${SPACE}]-[${SPACE}]|/|;`, "u");
+const IGNORED_IN_TITLE = new RegExp(`[${SPACE}_.'’。,，、!！?？♡♥★☆~]+`, "gu");
+
+/** The keys under which `songTitles.json` may list a song. */
+function songKeys(name: string): string[] {
+  const bare = normalize(name).replace(BRACKETED, " ");
+  return [bare, bare.split(SUBTITLE_SEPARATOR)[0]].map((part) =>
+    part.replace(IGNORED_IN_TITLE, ""),
+  );
+}
+
+/** A song whose name has a voicebank or producer, or which is a known title. */
+const isVirtualSingerSong = (name: string) =>
+  classifyVocalSynth({
+    type_id: 0,
+    title: name,
+    tag: "",
+    description: "",
+  }) !== "reject" || songKeys(name).some((key) => SONG_TITLES.has(key));
+
+/**
+ * Whether nothing about a video points to a virtual singer: its title, tags,
+ * description and the songs matched to its audio. The kinds that `excludedKind`
+ * names count as having a trace, since they name a voicebank or its song.
+ */
+export function lacksVirtualSingerTrace(
+  video: Pick<
+    VideoData,
+    "type_id" | "title" | "tag" | "description" | "matchedSongs"
+  >,
+): boolean {
+  if (excludedKind(video) || classifyVocalSynth(video) !== "reject")
+    return false;
+  const description = normalize(video.description);
+  const text = `${normalize(video.title)} ; ${normalize(video.tag)} ; ${description}`;
+  const withoutMusicTags = text.replace(MUSIC_TAG, " ");
+  return !(
+    EVERYDAY_NAME_CREDIT.test(withoutMusicTags) ||
+    MISSPELT_ENGINE.test(withoutMusicTags) ||
+    CUT_UP_WORD.test(text) ||
+    MEME_VOICE.test(text) ||
+    MORE_VOICEBANKS.test(text) ||
+    SONG_WRITING.test(text) ||
+    SOURCE_VIDEO.test(description) ||
+    video.matchedSongs?.some(isVirtualSingerSong)
+  );
 }

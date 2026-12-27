@@ -1,7 +1,8 @@
 # Processing Configuration
 
-`[processing]` controls feature flags and the content blacklist. Video and
-recommendation allowlists are configured under `[whitelist]`.
+`[processing]` controls feature flags, the content blacklist and the zones that
+require a virtual-singer trace. Video and recommendation allowlists are
+configured under `[whitelist]`.
 
 ## Feature flags
 
@@ -27,14 +28,40 @@ max_recommendation_depth = 1
 ```toml
 [processing.filtering]
 content_blacklist = []
+trace_required_tid_v2 = []
+trace_required_type_ids = []
 ```
 
 | TOML key | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `content_blacklist` | `CONTENT_BLACK_LIST` | `[]` | Keywords to exclude. |
+| `trace_required_tid_v2` | `TRACE_REQUIRED_TID_V2_LIST` | `[]` | `tid_v2` values where a video needs a virtual-singer trace. |
+| `trace_required_type_ids` | `TRACE_REQUIRED_TYPE_ID_LIST` | `[]` | The same by video type, for videos whose `tid_v2` is missing or 0. |
 
 For environment variables, list values are comma-separated. The blacklist is
 applied after the video allowlists; matching an allowlist never bypasses it.
+
+### Virtual-singer trace
+
+General zones, such as original music or hand-drawn animation, hold videos about
+virtual singers beside many others. In the zones listed here, a video that
+passed every other check is rejected when nothing points to a virtual singer.
+The zone is the video's `tid_v2`; `trace_required_type_ids` is read only when
+`tid_v2` is missing or 0. Empty lists turn the rule off, and content keywords do
+not bypass it.
+
+Any of these counts as a trace:
+
+- evidence that keeps a video in the MySQL export, or an instrumental
+  performance or AI voice conversion cover, which the export leaves out;
+- 人力, meme voices such as 哈基米, and a few further voicebank names and
+  spellings in the title, tags or description;
+- a source video named in the description, for example after 本家 or 原曲;
+- a song that bilibili matched to the audio (the `发现《…》` tag) whose name has
+  a voicebank or producer, or whose title is in `src/utils/songTitles.json`.
+
+The matched-song tag is read from the fetched video and not stored.
+`scripts/build-song-titles.mjs` builds the title list from per-title counts.
 
 ## Video and recommendation allowlists
 

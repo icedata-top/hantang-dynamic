@@ -63,7 +63,7 @@ function listValue(value: unknown): unknown {
     : value;
 }
 
-function numberListValue(value: unknown): unknown {
+export function numberListValue(value: unknown): unknown {
   const entries = listValue(value);
   return Array.isArray(entries) && typeof value === "string"
     ? entries.map((entry) => (entry === "" ? Number.NaN : Number(entry)))

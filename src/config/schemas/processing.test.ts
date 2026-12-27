@@ -19,3 +19,18 @@ test("content blacklist keeps TOML precedence and parses environment entries", (
     "word",
   ]);
 });
+
+test("trace zone lists parse from TOML or environment and default to empty", () => {
+  const unset = createProcessingConfig((_path, _key, fallback) => fallback);
+  assert.deepEqual(unset.filtering.traceRequiredTidV2, []);
+  assert.deepEqual(unset.filtering.traceRequiredTypeIds, []);
+  const fromEnvironment = createProcessingConfig((_path, envKey) =>
+    envKey === "TRACE_REQUIRED_TID_V2_LIST"
+      ? "2016, 2037"
+      : envKey === "TRACE_REQUIRED_TYPE_ID_LIST"
+        ? "28"
+        : undefined,
+  );
+  assert.deepEqual(fromEnvironment.filtering.traceRequiredTidV2, [2016, 2037]);
+  assert.deepEqual(fromEnvironment.filtering.traceRequiredTypeIds, [28]);
+});

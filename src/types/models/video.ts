@@ -26,6 +26,8 @@ export interface VideoData {
   tag_new?: string[];
   tagSnapshot?: Array<{ tagId: bigint; tagName: string }>;
   participle?: string[]; // 分词
+  /** Songs matched to the audio. The intake filter reads them; never stored. */
+  matchedSongs?: string[];
 
   // === Timing ===
   pubdate: number;

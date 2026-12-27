@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyVocalSynth, excludedKind } from "./vocalSynth";
+import {
+  classifyVocalSynth,
+  excludedKind,
+  lacksVirtualSingerTrace,
+} from "./vocalSynth";
 
 const cases: [
   verdict: ReturnType<typeof classifyVocalSynth>,
@@ -449,4 +453,64 @@ for (const [kind, why, title, tag = "", description = ""] of kinds) {
 test("no kind: an AI wrote the words of a voicebank's original song", () => {
   const title = "【原创曲・从铮】（AI作词）不夜城";
   assert.equal(excludedKind({ title, tag: "", description: "" }), undefined);
+});
+
+const untraced = {
+  type_id: 28,
+  title: "一首歌",
+  tag: "音乐",
+  description: "",
+};
+
+test("trace: a video that names nothing lacks one", () => {
+  assert.equal(lacksVirtualSingerTrace(untraced), true);
+  assert.equal(
+    lacksVirtualSingerTrace({
+      ...untraced,
+      matchedSongs: ["一首没人知道的歌"],
+    }),
+    true,
+  );
+});
+
+test("trace: looser marks than the export's count", () => {
+  for (const overrides of [
+    { description: "演唱：星尘" },
+    { description: "Synthesiser V" },
+    { tag: "活字印刷" },
+    { title: "哈基米之歌" },
+    { title: "彩澄りりせ" },
+    { description: "本家：BV1xx411c7mD" },
+    { description: "原曲 sm1234567" },
+    { title: "填词向" },
+  ]) {
+    const video = { ...untraced, ...overrides };
+    assert.equal(classifyVocalSynth(video), "reject");
+    assert.equal(
+      lacksVirtualSingerTrace(video),
+      false,
+      JSON.stringify(overrides),
+    );
+  }
+});
+
+test("trace: a matched song counts by its name or by the title list", () => {
+  for (const song of [
+    "你先别急（洛天依 cover）",
+    "超主人公",
+    "超主人公 (Self Cover)",
+    "超主人公 - 某歌手",
+  ]) {
+    assert.equal(
+      lacksVirtualSingerTrace({ ...untraced, matchedSongs: [song] }),
+      false,
+      song,
+    );
+  }
+});
+
+test("trace: the excluded kinds keep theirs", () => {
+  const video = { ...untraced, title: "初音ミク 钢琴演奏" };
+  assert.equal(excludedKind(video), "instrumental");
+  assert.equal(lacksVirtualSingerTrace(video), false);
 });

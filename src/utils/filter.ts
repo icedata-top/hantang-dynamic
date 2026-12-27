@@ -1,6 +1,7 @@
 import { config } from "../config";
 import type { VideoData } from "../types";
 import { logger } from "./logger";
+import { lacksVirtualSingerTrace } from "./vocalSynth";
 
 export const filterVideo = async (
   videoData: VideoData,
@@ -89,6 +90,20 @@ export const filterVideo = async (
         return null;
       }
     }
+  }
+
+  // In the listed zones, require a trace of a virtual singer. type_id names the
+  // zone only when there is no tid_v2.
+  const { traceRequiredTidV2, traceRequiredTypeIds } =
+    config.processing.filtering;
+  const traceRequired = videoData.tid_v2
+    ? traceRequiredTidV2.includes(videoData.tid_v2)
+    : traceRequiredTypeIds.includes(videoData.type_id);
+  if (traceRequired && lacksVirtualSingerTrace(videoData)) {
+    logger.debug(
+      `${videoData.bvid} 忽略无虚拟歌手痕迹的视频: ${videoData.title}`,
+    );
+    return null;
   }
 
   return videoData;
