@@ -379,7 +379,7 @@ const isVirtualSingerSong = (name: string) =>
 /**
  * Whether nothing about a video points to a virtual singer: its title, tags,
  * description and the songs matched to its audio. The kinds that `excludedKind`
- * names count as having a trace, since they name a voicebank or its song.
+ * names count as having a trace: the export rule leaves them out, not this one.
  */
 export function lacksVirtualSingerTrace(
   video: Pick<

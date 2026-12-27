@@ -40,10 +40,10 @@ trace_required_type_ids = []
 
 The two `trace_required_*` lists are for general zones, such as original music or
 hand-drawn animation, which hold videos about virtual singers beside many others.
-In a listed zone, a video that passed every other check is rejected when nothing points to a virtual singer.
-The zone is the video's `tid_v2`; `trace_required_type_ids` is read only when
-`tid_v2` is missing or 0. Empty lists turn the rule off, and content keywords do
-not bypass it.
+In a listed zone, a video that passed every other check is rejected when nothing
+points to a virtual singer. The zone is the video's `tid_v2`;
+`trace_required_type_ids` is read only when `tid_v2` is missing or 0. Empty lists
+turn the rule off, and content keywords do not bypass it.
 
 Any of these counts as a trace:
 
