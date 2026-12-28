@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import {
   advanceFailedMinuteVideos,
   advanceSuppressedMinuteSamples,
+  getNextMinuteDueAt,
   selectDueMinuteVideos,
 } from "./collectionState";
 import {
@@ -452,4 +453,22 @@ test("due minute video decoding preserves the function Watch Later array", async
     /due\.near_gate OR EXISTS \(\s*SELECT 1 FROM video_collection_state AS state\s+WHERE state\.aid = due\.aid AND state\.priority = 1\s*\) AS near_gate/,
   );
   assert.deepEqual(queries[0]?.values, [now, 50]);
+});
+
+test("the next due time is looked up after the caller's timestamp", async () => {
+  const queries: { sql: string; values: unknown[] | undefined }[] = [];
+  const now = new Date("2026-08-20T13:45:00.000Z");
+  const pool = {
+    async query(sql: string, values?: unknown[]) {
+      queries.push({ sql, values });
+      return { rows: [{ due: "2026-08-20T13:45:00.001Z" }] };
+    },
+  } as unknown as Pool;
+
+  const due = await getNextMinuteDueAt(pool, now);
+
+  assert.deepEqual(due, new Date("2026-08-20T13:45:00.001Z"));
+  assert.deepEqual(queries, [
+    { sql: "SELECT fn_next_minute_due_at($1) AS due", values: [now] },
+  ]);
 });

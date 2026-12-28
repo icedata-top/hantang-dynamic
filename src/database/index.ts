@@ -620,8 +620,8 @@ export class Database {
 
   // ===== Queue-free minute collection =====
 
-  public async getNextMinuteDueAt(): Promise<Date | null> {
-    return getNextMinuteDueAt(this.ensurePool());
+  public async getNextMinuteDueAt(now?: Date): Promise<Date | null> {
+    return getNextMinuteDueAt(this.ensurePool(), now);
   }
 
   public async selectDueMinuteVideos(
