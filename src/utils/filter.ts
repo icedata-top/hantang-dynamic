@@ -1,7 +1,7 @@
 import { config } from "../config";
 import type { VideoData } from "../types";
 import { logger } from "./logger";
-import { lacksVirtualSingerTrace } from "./vocalSynth";
+import { lacksVirtualSingerTrace, namesVirtualSinger } from "./vocalSynth";
 
 export const filterVideo = async (
   videoData: VideoData,
@@ -89,6 +89,23 @@ export const filterVideo = async (
         );
         return null;
       }
+    }
+  }
+
+  // These keywords count in the description only when no virtual singer is named.
+  for (const keyword of config.processing.filtering
+    .contentBlacklistUnlessSingerNamed) {
+    const word = keyword.toLowerCase();
+    if (
+      videoData.title.toLowerCase().includes(word) ||
+      videoData.tag.toLowerCase().includes(word) ||
+      (videoData.description.toLowerCase().includes(word) &&
+        !namesVirtualSinger(videoData))
+    ) {
+      logger.debug(
+        `${videoData.bvid} 忽略包含黑名单关键字 "${keyword}": ${videoData.title}`,
+      );
+      return null;
     }
   }
 

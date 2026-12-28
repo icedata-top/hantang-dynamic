@@ -347,23 +347,28 @@ export class MinuteHandler {
    * Main loop with batch-accumulation.
    *
    * Non-gate videos are held until one of three flush triggers fires:
-   *   1. A near-gate video appears among the due set
+   *   1. A near-gate or interval-1 video appears among the due set
    *   2. The due set reaches {@link config.minute.claimBatchSize} (SELECT limit)
    *   3. The earliest pending video has been due for ≥ {@link BATCH_TIMEOUT_MS}
    *
    * Gate videos cause an immediate flush of the entire due set (including any
    * non-gate videos that have accumulated), so gate latency stays minimal.
+   * Interval-1 videos fall due together every 75 s and leave the same way.
    */
   private async loop(signal: AbortSignal): Promise<void> {
     while (this.isRunning) {
       try {
+        // Both due queries of a pass use this time: a video that falls due
+        // between them is then returned by the next-due query.
+        const passTime = new Date(Date.now());
         const due = await this.db.selectDueMinuteVideos(
           config.minute.claimBatchSize,
+          passTime,
         );
 
         // ── Nothing due — sleep until the next video becomes due ──
         if (due.length === 0) {
-          const nextDue = await this.db.getNextMinuteDueAt();
+          const nextDue = await this.db.getNextMinuteDueAt(passTime);
           const now = Date.now();
           const waitMs = nextDue
             ? Math.max(
@@ -405,14 +410,12 @@ export class MinuteHandler {
         // ── Not ready to flush — sleep until timeout or next due ──
         const timeUntilTimeout =
           BATCH_TIMEOUT_MS - (Date.now() - earliestDueAt);
-        const nextFutureDue = await this.db.getNextMinuteDueAt();
+        const nextFutureDue = await this.db.getNextMinuteDueAt(passTime);
 
         let sleepMs = timeUntilTimeout;
         if (nextFutureDue) {
-          const timeUntilNextDue = nextFutureDue.getTime() - Date.now();
-          if (timeUntilNextDue > 0 && timeUntilNextDue < sleepMs) {
-            sleepMs = timeUntilNextDue;
-          }
+          // Zero or negative if it fell due while the queries ran.
+          sleepMs = Math.min(sleepMs, nextFutureDue.getTime() - Date.now());
         }
 
         sleepMs = Math.max(Math.min(sleepMs, MAX_SLEEP_MS), MIN_SLEEP_MS);

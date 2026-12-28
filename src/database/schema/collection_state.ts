@@ -648,10 +648,20 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         END,
         priority = CASE
           WHEN video_collection_state.priority = -1 OR EXCLUDED.priority = -1 THEN -1
+          -- No gain figure yet: nothing to calculate from, so a row that is
+          -- being sampled stays as it is (the trial of a new video).
+          WHEN EXCLUDED.latest_daily_delta IS NULL
+           AND EXCLUDED.weekly_avg_daily_delta IS NULL
+           AND video_collection_state.priority > 0
+          THEN video_collection_state.priority
           ELSE EXCLUDED.priority
         END,
         next_minute_due_at = CASE
           WHEN video_collection_state.priority = -1 OR EXCLUDED.priority = -1 THEN NULL
+          WHEN EXCLUDED.latest_daily_delta IS NULL
+           AND EXCLUDED.weekly_avg_daily_delta IS NULL
+           AND video_collection_state.priority > 0
+          THEN video_collection_state.next_minute_due_at
           WHEN EXCLUDED.priority > 0
            AND (video_collection_state.next_minute_due_at IS NULL
              OR video_collection_state.priority IS DISTINCT FROM EXCLUDED.priority)
@@ -922,7 +932,7 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         CASE WHEN outcome LIKE '%upserted_bootstrap' THEN 'bootstrap' ELSE 'processed_backfill' END,
         CASE WHEN outcome LIKE '%upserted_bootstrap' THEN p_bootstrap_priority ELSE 0 END,
         CASE
-          WHEN outcome LIKE '%upserted_bootstrap' THEN p_now + make_interval(hours => least(p_bootstrap_ttl_hours, 24))
+          WHEN outcome LIKE '%upserted_bootstrap' THEN p_now + make_interval(hours => least(p_bootstrap_ttl_hours, 55))
           ELSE NULL
         END,
         CASE
@@ -1326,38 +1336,34 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
              AND l.latest_view >= s.next_gate_value
             THEN s.next_gate_value
           END AS crossed_gate,
-          -- Bidirectional adaptive priority from observed growth rate.
-          -- If the per-sample delta falls outside [targetDeltaLower, targetDeltaUpper],
-          -- the current priority doesn't match reality.  Compute the correct
-          -- priority from the implied daily rate (delta / sample_secs * 86400).
-          --   delta > upper → sampling too slowly → least(current, calc)
-          --   delta < lower → sampling too densely → greatest(current, calc)
-          -- This replaces the old burst mechanism (delta >= 500 → priority=1)
-          -- which was both too aggressive (slammed to 1) and too blunt (didn't
-          -- account for sample interval length).
+          -- Each stored sample with a gain moves the interval towards the one
+          -- its growth rate asks for, by at most a factor of two, and never
+          -- beyond twice the interval of the daily gain (the maximum interval
+          -- when there is none).  A row that is not being sampled (0 or -2)
+          -- needs a gain over targetDeltaUpper and has no interval to stay
+          -- near, so only the daily limit applies to it.
           CASE
             WHEN s.priority = -1 THEN -1
-            WHEN p.previous_view IS NOT NULL
-             AND p.previous_time IS NOT NULL
-             AND extract(epoch from l."time" - p.previous_time) > 0
-             AND l.latest_view - p.previous_view > ${config.minute.targetDeltaUpper}
+            WHEN extract(epoch from l."time" - p.previous_time) > 0
+             AND l.latest_view - p.previous_view > CASE
+                   WHEN s.priority > 0 THEN 0
+                   ELSE ${config.minute.targetDeltaUpper}
+                 END
             THEN least(
-              CASE WHEN s.priority > 0 THEN s.priority ELSE ${config.minute.maxPositivePriority} END,
-              fn_video_collection_priority(
-                ((l.latest_view - p.previous_view)::numeric
-                 / extract(epoch from l."time" - p.previous_time) * 86400)::bigint
-              )
-            )
-            WHEN p.previous_view IS NOT NULL
-             AND p.previous_time IS NOT NULL
-             AND extract(epoch from l."time" - p.previous_time) > 0
-             AND l.latest_view - p.previous_view < ${config.minute.targetDeltaLower}
-             AND s.priority > 0
-            THEN greatest(
-              s.priority,
-              fn_video_collection_priority(
-                ((l.latest_view - p.previous_view)::numeric
-                 / extract(epoch from l."time" - p.previous_time) * 86400)::bigint
+              greatest(
+                -- At least 1 view a day: a rate rounded to 0 would give 0.
+                fn_video_collection_priority(greatest(
+                  ((l.latest_view - p.previous_view)::numeric
+                   / extract(epoch from l."time" - p.previous_time) * 86400)::bigint,
+                  1
+                )),
+                (s.priority + 1) / 2
+              ),
+              -- NULL for a row without an interval; least() ignores it.
+              CASE WHEN s.priority > 0 THEN s.priority * 2 END,
+              2 * COALESCE(
+                NULLIF(fn_video_collection_priority(s.latest_daily_delta), 0),
+                ${config.minute.maxPositivePriority}
               )
             )
             ELSE s.priority
@@ -1400,13 +1406,20 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
             WHEN c.next_priority <= 0 THEN NULL
 
             -- Near gate + observed growth → progressive acceleration
-            -- interval = est_seconds_to_gate / 3, clamped to [5s, priority interval]
+            -- interval = est_seconds_to_gate / 3, clamped to [5s, priority interval].
+            -- At interval 1 the upper limit is the next grid slot instead, so
+            -- those videos fall due together unless the gate comes first.
             WHEN c.gate_dist IS NOT NULL
              AND c.delta > 0
              AND c.sample_secs > 0
             THEN c."time" + least(
                 greatest(c.gate_dist / c.delta * c.sample_secs / 3, 5),
-                fn_video_collection_interval_secs(c.next_priority)
+                CASE WHEN c.next_priority = 1
+                  THEN extract(epoch from
+                    fn_video_collection_next_due_at(s.aid, 1, c."time" + interval '1 second')
+                      - c."time")
+                  ELSE fn_video_collection_interval_secs(c.next_priority)
+                END
               ) * interval '1 second'
 
             -- Normal schedule: find the next grid-aligned slot strictly after

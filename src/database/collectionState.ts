@@ -43,12 +43,22 @@ export async function refreshVideoCollectionStateFromDaily(
   return Number(result.rows[0]?.count ?? 0);
 }
 
-export async function getNextMinuteDueAt(pool: Pool): Promise<Date | null> {
-  const result = await pool.query("SELECT fn_next_minute_due_at() AS due");
+export async function getNextMinuteDueAt(
+  pool: Pool,
+  now = new Date(),
+): Promise<Date | null> {
+  const result = await pool.query("SELECT fn_next_minute_due_at($1) AS due", [
+    now,
+  ]);
   const due = result.rows[0]?.due;
   return due ? new Date(due) : null;
 }
 
+/**
+ * `nearGate` marks the videos that must be sampled without waiting for a
+ * fuller batch: those near a view gate and those at interval 1, which all fall
+ * due at the same time.
+ */
 export async function selectDueMinuteVideos(
   pool: Pool,
   limit = 50,
@@ -63,7 +73,13 @@ export async function selectDueMinuteVideos(
   }[]
 > {
   const result = await pool.query(
-    "SELECT aid, last_view, near_gate, due_at, watch_later_managed_account_ids FROM fn_select_due_minute_videos($1, $2)",
+    `SELECT due.aid, due.last_view,
+       due.near_gate OR EXISTS (
+         SELECT 1 FROM video_collection_state AS state
+         WHERE state.aid = due.aid AND state.priority = 1
+       ) AS near_gate,
+       due.due_at, due.watch_later_managed_account_ids
+     FROM fn_select_due_minute_videos($1, $2) AS due`,
     [now, limit],
   );
   return result.rows.map((row: Record<string, unknown>) => ({

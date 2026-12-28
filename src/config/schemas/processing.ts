@@ -14,6 +14,7 @@ export const processingSchema = z.object({
   }),
   filtering: z.object({
     contentBlacklist: z.array(z.string()).default([]),
+    contentBlacklistUnlessSingerNamed: z.array(z.string()).default([]),
     traceRequiredTidV2: z.array(z.number().int()).default([]),
     traceRequiredTypeIds: z.array(z.number().int()).default([]),
   }),
@@ -41,6 +42,11 @@ export function createProcessingConfig(
   const contentBlacklist = getConfigValue(
     ["processing", "filtering", "content_blacklist"],
     "CONTENT_BLACK_LIST",
+    [],
+  );
+  const contentBlacklistUnlessSingerNamed = getConfigValue(
+    ["processing", "filtering", "content_blacklist_unless_singer_named"],
+    "CONTENT_BLACK_LIST_UNLESS_SINGER_NAMED",
     [],
   );
 
@@ -83,6 +89,12 @@ export function createProcessingConfig(
         typeof contentBlacklist === "string"
           ? contentBlacklist.split(",").map((entry) => entry.trim())
           : contentBlacklist,
+      contentBlacklistUnlessSingerNamed:
+        typeof contentBlacklistUnlessSingerNamed === "string"
+          ? contentBlacklistUnlessSingerNamed
+              .split(",")
+              .map((entry) => entry.trim())
+          : contentBlacklistUnlessSingerNamed,
       traceRequiredTidV2: numberListValue(
         getConfigValue(
           ["processing", "filtering", "trace_required_tid_v2"],

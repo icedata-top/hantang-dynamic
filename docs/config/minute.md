@@ -14,7 +14,7 @@ target_delta_upper = 200
 min_positive_priority = 1
 max_positive_priority = 720
 bootstrap_priority = 10
-bootstrap_ttl_hours = 24
+bootstrap_ttl_hours = 55
 processed_backfill_new_video_age_days = 7
 collection_business_timezone = "Asia/Shanghai"
 ```
@@ -77,10 +77,13 @@ cycle deadline stops the whole cycle. The next cycle starts approximately 15
 minutes after the previous cycle began and obtains new snapshots.
 
 Daily inserts also refresh state through the `video_daily` trigger. This updates
-priority and due time; it does not insert minute samples directly. A video
-with no view count for the current business date, because its row is missing or
-has none, is measured from yesterday's row, against the rows one and seven days
-before it, so rows that arrive after the date change still count.
+priority and due time; it does not insert minute samples directly. While it
+has neither a daily nor a weekly gain figure for a video that is being sampled,
+it leaves priority and due time unchanged, unless it disables the video. A
+measured gain of zero is a gain figure. A video with no view count for the
+current business date, because its row is missing or has none, is measured from
+yesterday's row, against the rows one and seven days before it, so rows that
+arrive after the date change still count.
 `last_daily_record_date` holds the date of the row used.
 
 When authoritative video detail handling confirms deletion or unavailability,
@@ -109,6 +112,38 @@ rescheduling and increments
 `api_failure`, `invalid_response`, `missing_response_item`, or
 `invalid_response_item`.
 
+## Interval after a sample
+
+The priority is the sampling interval in minutes. The `video_minute` trigger
+recalculates it from the view gain since the previous stored sample; suppressed
+samples do not change it. The calculated interval is the one in which the video
+would gain `target_delta_per_sample` views at that rate, within
+`min_positive_priority`..`max_positive_priority`.
+
+- A sample can at most halve or double the current interval.
+- The interval is then limited to twice the interval calculated from the latest
+  daily gain, or to twice `max_positive_priority` when there is no daily gain.
+  This limit applies even when it is less than half the current interval.
+- A sample without a view gain leaves the interval unchanged.
+- A row at priority `0` or `-2` starts being sampled again only when the gain is
+  more than `target_delta_upper`. It takes the calculated interval, subject to
+  the daily limit.
+- A row at `-1` stays disabled.
+
+The next daily refresh replaces the result with the priority from the daily
+data.
+
+## Shared departure at interval 1
+
+Bilibili updates view counters about every 75 seconds, so a video at interval
+`1` is sampled every 75 seconds. All of these videos fall due at the same times,
+whatever second their last sample was taken in. A video close to a view gate can
+fall due earlier; after that sample it returns to the shared times.
+
+Due videos normally wait up to 30 seconds to fill a batch. When a video at
+interval `1` or close to a view gate is due, the whole due set is sampled at
+once, in batches of up to `claim_batch_size` videos.
+
 ## Fields
 
 | TOML key | Environment variable | Default | Meaning |
@@ -122,7 +157,7 @@ rescheduling and increments
 | `min_positive_priority` | `MINUTE_MIN_POSITIVE_PRIORITY` | `1` | Minimum positive interval in minutes. |
 | `max_positive_priority` | `MINUTE_MAX_POSITIVE_PRIORITY` | `720` | Maximum positive interval in minutes. |
 | `bootstrap_priority` | `MINUTE_BOOTSTRAP_PRIORITY` | `10` | Initial interval for newly tracked videos. |
-| `bootstrap_ttl_hours` | `MINUTE_BOOTSTRAP_TTL_HOURS` | `24` | Maximum bootstrap window. |
+| `bootstrap_ttl_hours` | `MINUTE_BOOTSTRAP_TTL_HOURS` | `55` | Maximum bootstrap window, at most 55. It ends earlier once a daily or weekly gain is known. |
 | `processed_backfill_new_video_age_days` | `MINUTE_PROCESSED_BACKFILL_NEW_VIDEO_AGE_DAYS` | `7` | Age cutoff for processed-video bootstrap. |
 | `collection_business_timezone` | `MINUTE_COLLECTION_BUSINESS_TIMEZONE` | `Asia/Shanghai` | Business date timezone for daily refresh. |
 

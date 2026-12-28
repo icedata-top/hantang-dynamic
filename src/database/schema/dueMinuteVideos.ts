@@ -13,7 +13,7 @@ export async function initDueMinuteVideosFunction(pool: Pool): Promise<void> {
       p_limit integer DEFAULT 50
     ) RETURNS TABLE (aid bigint, last_view bigint, near_gate boolean, due_at timestamptz, watch_later_managed_account_ids bigint[]) AS $$
     BEGIN
-      -- Expire bootstrap entries that never got daily data
+      -- Expire bootstrap entries that never got a daily or weekly gain figure
       UPDATE video_collection_state
       SET priority = 0,
           next_minute_due_at = NULL,

@@ -278,6 +278,145 @@ test("failed controller cycle clears prior routing health before minute sampling
   assert.deepEqual(routedAccountIds, [[]]);
 });
 
+test("interval-1 videos leave as one batch every 75 seconds", async () => {
+  const slotMs = 75_000;
+  const originalNow = Date.now;
+  const originalSetTimeout = globalThis.setTimeout;
+  const start = Date.parse("2026-12-28T00:00:00.000Z");
+  let now = start + 1_000;
+  const dueAt = new Map([
+    [1n, start + slotMs],
+    [2n, start + slotMs],
+    [3n, start + slotMs],
+    // A slower video that became due shortly before the shared time.
+    [4n, start + slotMs - 5_000],
+  ]);
+  const batches: { secs: number; aids: bigint[] }[] = [];
+  const handler = new MinuteHandler({
+    database: {
+      ...database(() => {}),
+      async selectDueMinuteVideos() {
+        return [...dueAt]
+          .filter(([, due]) => due <= now)
+          .map(([aid, due]) => ({
+            aid,
+            lastView: null,
+            nearGate: aid !== 4n,
+            dueAt: new Date(due),
+            watchLaterManagedAccountIds: [],
+          }));
+      },
+      async getNextMinuteDueAt() {
+        const future = [...dueAt.values()].filter((due) => due > now);
+        return future.length > 0 ? new Date(Math.min(...future)) : null;
+      },
+    },
+    loadAccounts: () => [],
+    async sampleVideoStats(aids) {
+      batches.push({ secs: (now - start) / 1000, aids: [...aids] });
+      now += 700;
+      for (const aid of aids) {
+        dueAt.set(
+          aid,
+          aid === 4n
+            ? now + 3_600_000
+            : start + Math.ceil((now + 1_000 - start) / slotMs) * slotMs,
+        );
+      }
+      if (batches.length === 3) Reflect.set(handler, "isRunning", false);
+      return [];
+    },
+  });
+  Date.now = () => now;
+  globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    now += delay ?? 0;
+    queueMicrotask(callback);
+    return {} as NodeJS.Timeout;
+  }) as typeof setTimeout;
+  Reflect.set(handler, "isRunning", true);
+  try {
+    const run = Reflect.get(handler, "loop") as (
+      signal: AbortSignal,
+    ) => Promise<void>;
+    await run.call(handler, new AbortController().signal);
+  } finally {
+    Date.now = originalNow;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+
+  assert.deepEqual(batches, [
+    { secs: 75, aids: [1n, 2n, 3n, 4n] },
+    { secs: 150, aids: [1n, 2n, 3n] },
+    { secs: 225, aids: [1n, 2n, 3n] },
+  ]);
+});
+
+for (const slowerVideoWaiting of [false, true]) {
+  const state = slowerVideoWaiting ? "a video waiting" : "nothing due";
+  test(`a due time between the two queries is not slept through with ${state}`, async () => {
+    const originalNow = Date.now;
+    const originalSetTimeout = globalThis.setTimeout;
+    const slot = Date.parse("2026-12-28T00:01:15.000Z");
+    // The timer fired just before the shared time.
+    let now = slot - 1;
+    const dueAt = new Map([
+      [1n, slot],
+      [2n, slot + 40_000],
+    ]);
+    if (slowerVideoWaiting) dueAt.set(3n, slot - 5_000);
+    let sampled: { afterSlotMs: number; aids: bigint[] } | undefined;
+    const handler = new MinuteHandler({
+      database: {
+        ...database(() => {}),
+        async selectDueMinuteVideos(_limit, at = new Date(now)) {
+          const due = [...dueAt]
+            .filter(([, time]) => time <= at.getTime())
+            .map(([aid, time]) => ({
+              aid,
+              lastView: null,
+              nearGate: aid === 1n,
+              dueAt: new Date(time),
+              watchLaterManagedAccountIds: [],
+            }));
+          // The query takes long enough for the shared time to pass.
+          now += 5;
+          return due;
+        },
+        async getNextMinuteDueAt(at = new Date(now)) {
+          const future = [...dueAt.values()].filter((t) => t > at.getTime());
+          return new Date(Math.min(...future));
+        },
+      },
+      loadAccounts: () => [],
+      async sampleVideoStats(aids) {
+        sampled = { afterSlotMs: now - slot, aids: [...aids].sort() };
+        Reflect.set(handler, "isRunning", false);
+        return [];
+      },
+    });
+    Date.now = () => now;
+    globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+      now += delay ?? 0;
+      queueMicrotask(callback);
+      return {} as NodeJS.Timeout;
+    }) as typeof setTimeout;
+    Reflect.set(handler, "isRunning", true);
+    try {
+      const run = Reflect.get(handler, "loop") as (
+        signal: AbortSignal,
+      ) => Promise<void>;
+      await run.call(handler, new AbortController().signal);
+    } finally {
+      Date.now = originalNow;
+      globalThis.setTimeout = originalSetTimeout;
+    }
+
+    assert.ok(sampled);
+    assert.deepEqual(sampled.aids, slowerVideoWaiting ? [1n, 3n] : [1n]);
+    assert.ok(sampled.afterSlotMs < 1_000, `${sampled.afterSlotMs} ms late`);
+  });
+}
+
 test("partial favorite samples persist initially and advance suppressed observations", async () => {
   const insertedAids: bigint[] = [];
   const suppressedSamples: { aid: bigint; time: Date; view: number }[] = [];

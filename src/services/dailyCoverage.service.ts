@@ -1,5 +1,6 @@
 import { config } from "../config";
 import { Database } from "../database";
+import { runRepairVideosWithDatabase } from "../scripts/repair-videos";
 import { logger } from "../utils/logger";
 import { notifyWarning } from "../utils/notifier/notifier";
 
@@ -7,14 +8,20 @@ import { notifyWarning } from "../utils/notifier/notifier";
 const CHECK_HOUR_UTC = 4;
 /** A refresh that reached a smaller share of the videos is reported. */
 const MIN_SHARE = 0.9;
+/** Videos marked deleted that one day's run refetches at most. */
+const MAX_REFETCHED = 200;
 
-async function checkDailyCoverage(): Promise<void> {
-  const date = new Intl.DateTimeFormat("en-CA", {
+function businessDate(): string {
+  return new Intl.DateTimeFormat("en-CA", {
     timeZone: config.minute.collectionBusinessTimezone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+async function checkDailyCoverage(): Promise<void> {
+  const date = businessDate();
   const { refreshed, recent } =
     await Database.getInstance().getDailyRefreshCoverage(date);
   const share = recent === 0 ? 0 : refreshed / recent;
@@ -28,8 +35,25 @@ async function checkDailyCoverage(): Promise<void> {
 }
 
 /**
- * Check the coverage of the daily refresh every day at 04:00 UTC. Returns a stop
- * function for graceful shutdown.
+ * Refetch videos marked deleted that still gain views. A refetch that finds one
+ * public and passing clears the mark and lets it be sampled again.
+ */
+async function refetchMarkedVideos(): Promise<void> {
+  const db = Database.getInstance();
+  const bvids = await db.getMarkedVideosWithDailyGain(
+    businessDate(),
+    MAX_REFETCHED,
+  );
+  if (bvids.length === 0) return;
+  logger.info(
+    `Refetching ${bvids.length} videos marked deleted that still gain views`,
+  );
+  await runRepairVideosWithDatabase(db, undefined, { bvids });
+}
+
+/**
+ * Check the coverage of the daily refresh and refetch marked videos every day at
+ * 04:00 UTC. Returns a stop function for graceful shutdown.
  */
 export function startDailyCoverageCheck(): () => void {
   let stopped = false;
@@ -46,6 +70,11 @@ export function startDailyCoverageCheck(): () => void {
       await checkDailyCoverage();
     } catch (error) {
       logger.error("Daily coverage check failed:", error);
+    }
+    try {
+      await refetchMarkedVideos();
+    } catch (error) {
+      logger.error("Refetch of marked videos failed:", error);
     }
     if (!stopped) schedule();
   };

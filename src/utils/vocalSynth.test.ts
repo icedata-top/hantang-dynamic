@@ -11,6 +11,7 @@ const cases: [
   why: string,
   video: {
     type_id?: number;
+    tid_v2?: number;
     title?: string;
     tag?: string;
     description?: string;
@@ -57,6 +58,21 @@ const cases: [
   ],
   ["accept", "ambiguous engine in the category", { type_id: 30, title: "ACE" }],
   ["reject", "ambiguous engine elsewhere", { title: "ACE" }],
+  [
+    "accept",
+    "VOCALOID zone by tid_v2, whatever the type",
+    { tid_v2: 2022, title: "ACE" },
+  ],
+  [
+    "accept",
+    "VOCALOID type beside a tid_v2 of 0",
+    { type_id: 30, tid_v2: 0, title: "ACE" },
+  ],
+  [
+    "reject",
+    "another tid_v2 zone despite the VOCALOID type",
+    { type_id: 30, tid_v2: 2027, title: "ACE" },
+  ],
   ["accept", "tuning in the category", { type_id: 30, title: "渣调教" }],
   [
     "reject",
@@ -64,6 +80,13 @@ const cases: [
     { type_id: 30, description: "作品类型: 原创曲 调教: 虚拟歌手" },
   ],
   ["reject", "nothing", { type_id: 30, title: "乐队翻唱" }],
+  ["accept", "TuneLab in the title", { title: "【TuneLab】新曲" }],
+  [
+    "accept",
+    "TuneLab named only in the description",
+    { description: "用TuneLab做的" },
+  ],
+  ["reject", "another name ending in Tune Lab", { title: "V-Tune Laboratory" }],
 ];
 
 for (const [verdict, why, video] of cases) {
@@ -433,6 +456,8 @@ const kinds: [
     "AI;翻唱;虚拟歌姬;歌叽歌叽",
     "演唱：虚拟小狐狸AI-歌叽歌叽",
   ],
+  [undefined, "TuneLab beside AI cover", "【AI翻唱】新曲", "TuneLab"],
+  [undefined, "a piano version made in TuneLab", "【TuneLab】钢琴版"],
   [
     "ai_voice_conversion",
     "that app beside conversion software",

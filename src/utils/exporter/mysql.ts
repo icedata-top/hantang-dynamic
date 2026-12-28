@@ -14,6 +14,7 @@ export type ExportedVideo = Pick<
   | "tag"
   | "pic"
   | "type_id"
+  | "tid_v2"
   | "user_id"
 >;
 

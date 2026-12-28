@@ -418,11 +418,12 @@ function batchVideoRow(item: ProcessedVideoBatchItem) {
 }
 
 /**
- * Lift the disabled priority of stored videos that were rejected and now pass,
- * because the collection state upsert run by the processed_videos trigger leaves
- * a priority of -1 untouched. Rows the whitelist excluded stay as they are: the
- * upsert revives those itself. Must run in the caller's transaction, before the
- * new verdicts are written.
+ * Lift the disabled priority of stored videos that were rejected or marked
+ * deleted and now pass, because the collection state upsert run by the
+ * processed_videos trigger leaves a priority of -1 untouched. Rows the whitelist
+ * excluded stay as they are: the upsert revives those itself. Must run in the
+ * caller's transaction, before the new verdicts, which clear the mark, are
+ * written.
  */
 async function releaseNewlyPassedVideos(
   client: PoolClient,
@@ -454,7 +455,9 @@ async function releaseNewlyPassedVideos(
     [videos.map((video) => video.aid)],
   );
   const released = stored.rows
-    .filter((row) => !row.is_filtered && !row.is_deleted && passed.has(row.aid))
+    .filter(
+      (row) => (!row.is_filtered || row.is_deleted) && passed.has(row.aid),
+    )
     .map((row) => row.aid);
   if (released.length === 0) return;
 
@@ -835,8 +838,8 @@ export async function getUnexportedVideos(
   },
 ): Promise<(ExportedVideo & StoredPosition)[]> {
   const { rows } = await pool.query(
-    `SELECT aid, bvid, pubdate, title, description, tag, pic, type_id, user_id,
-            created_at::text AS created_at
+    `SELECT aid, bvid, pubdate, title, description, tag, pic, type_id, tid_v2,
+            user_id, created_at::text AS created_at
      FROM processed_videos AS video
      WHERE is_filtered
        AND is_deleted IS NOT TRUE
@@ -865,9 +868,34 @@ export async function getUnexportedVideos(
     tag: row.tag,
     pic: row.pic,
     type_id: row.type_id,
+    tid_v2: row.tid_v2,
     user_id: BigInt(row.user_id),
     created_at: row.created_at,
   }));
+}
+
+/**
+ * Videos marked deleted whose view count still rose in the daily row of `date`
+ * or of the day before. Marking a video again moves it to the end, so a limit
+ * reaches all of them over several days.
+ */
+export async function getMarkedVideosWithDailyGain(
+  pool: Pick<Pool, "query">,
+  date: string,
+  limit: number,
+): Promise<string[]> {
+  const { rows } = await pool.query(
+    `SELECT video.bvid
+     FROM video_collection_state AS state
+     JOIN processed_videos AS video ON video.aid = state.aid
+     WHERE video.is_deleted
+       AND state.latest_daily_delta > 0
+       AND state.last_daily_record_date >= $1::date - 1
+     ORDER BY video.updated_at, video.aid
+     LIMIT $2::integer`,
+    [date, limit],
+  );
+  return rows.map((row) => row.bvid as string);
 }
 
 function deletedVideoInsert(

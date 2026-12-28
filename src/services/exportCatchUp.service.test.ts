@@ -53,7 +53,7 @@ beforeEach(async () => {
       aid BIGINT PRIMARY KEY, bvid VARCHAR, pubdate BIGINT, title VARCHAR,
       description VARCHAR, tag VARCHAR, pic VARCHAR, type_id INTEGER,
       user_id BIGINT, is_filtered BOOLEAN, is_deleted BOOLEAN,
-      created_at TIMESTAMPTZ
+      created_at TIMESTAMPTZ, tid_v2 INTEGER
     );
     CREATE TABLE video_static (aid BIGINT PRIMARY KEY);
   `);
@@ -103,11 +103,12 @@ async function store(
     ageMs = 3 * HOUR,
     title = "初音ミク",
     description = "",
+    tidV2 = 0,
   } = {},
 ) {
   await tables.run(
     `INSERT INTO processed_videos
-     VALUES ($1, $2, 1, $6, $7, '', '', 3, 7, $3, $4, $5::timestamptz)`,
+     VALUES ($1, $2, 1, $6, $7, '', '', 3, 7, $3, $4, $5::timestamptz, $8)`,
     [
       aid,
       `BV${aid}`,
@@ -116,6 +117,7 @@ async function store(
       new Date(Date.now() - ageMs).toISOString(),
       title,
       description,
+      tidV2,
     ],
   );
 }
@@ -124,7 +126,7 @@ async function store(
 async function storeMany(aids: { from: number; to: number }, title: string) {
   await tables.run(
     `INSERT INTO processed_videos
-     SELECT i, 'BV' || i, 1, $3, '', '', '', 3, 7, true, NULL, $4::timestamptz
+     SELECT i, 'BV' || i, 1, $3, '', '', '', 3, 7, true, NULL, $4::timestamptz, NULL
      FROM range($1::bigint, $2::bigint) AS t(i)`,
     [aids.from, aids.to, title, new Date(Date.now() - 24 * HOUR).toISOString()],
   );
@@ -402,6 +404,12 @@ test("videos about vocal synthesis and uncertain ones are exported, others are n
   await store(3, { title: "乐队翻唱" });
   await exportMissedVideos(db);
   assert.deepEqual([...mysqlAids].sort(), ["1", "2"]);
+});
+
+test("the zone of a stored video is read from its tid_v2", async () => {
+  await store(1, { title: "ACE", tidV2: 2022 });
+  await exportMissedVideos(db);
+  assert.deepEqual([...mysqlAids], ["1"]);
 });
 
 test("one pass writes at most 2,000 videos and the next one continues", async () => {

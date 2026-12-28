@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import {
   advanceFailedMinuteVideos,
   advanceSuppressedMinuteSamples,
+  getNextMinuteDueAt,
   selectDueMinuteVideos,
 } from "./collectionState";
 import {
@@ -121,6 +122,77 @@ test("daily refresh terminals deleted and filtered state and excludes it", async
     /WHEN video_collection_state\.priority = -1 OR EXCLUDED\.priority = -1 THEN NULL/,
   );
   assert.match(schemaSql, /FROM video_collection_state\s+WHERE priority > 0/);
+});
+
+test("daily refresh keeps a sampled row without a gain, after the lock check", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const schemaSql = queries
+    .join("\n")
+    .replace(/--[^\n]*/g, "")
+    .replace(/\s+/g, " ");
+  const keep =
+    "WHEN EXCLUDED.latest_daily_delta IS NULL AND EXCLUDED.weekly_avg_daily_delta IS NULL AND video_collection_state.priority > 0 THEN video_collection_state";
+  const locked =
+    "WHEN video_collection_state.priority = -1 OR EXCLUDED.priority = -1 THEN";
+  assert.ok(schemaSql.includes(`${locked} -1 ${keep}.priority`));
+  assert.ok(schemaSql.includes(`${locked} NULL ${keep}.next_minute_due_at`));
+});
+
+test("minute sample keeps the interval within a factor of two and the daily limit", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const trigger = queries
+    .find((sql) => sql.includes("fn_apply_video_minute_collection_update()"))
+    ?.replace(/--[^\n]*/g, "")
+    .replace(/\s+/g, " ");
+  assert.ok(trigger);
+  assert.match(trigger, /WHEN s\.priority = -1 THEN -1 /);
+  assert.ok(trigger.includes("(s.priority + 1) / 2 ), "));
+  assert.ok(
+    trigger.includes("CASE WHEN s.priority > 0 THEN s.priority * 2 END, "),
+  );
+  assert.match(
+    trigger,
+    /2 \* COALESCE\( NULLIF\(fn_video_collection_priority\(s\.latest_daily_delta\), 0\), \d+ \) \) ELSE s\.priority END AS next_priority/,
+  );
+});
+
+test("a view gate can only bring an interval-1 video forward from its shared due time", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const trigger = queries.find((sql) =>
+    sql.includes("fn_apply_video_minute_collection_update()"),
+  );
+  assert.ok(trigger);
+  assert.match(
+    trigger,
+    /least\(\s*greatest\(c\.gate_dist \/ c\.delta \* c\.sample_secs \/ 3, 5\),\s*CASE WHEN c\.next_priority = 1\s+THEN extract\(epoch from\s+fn_video_collection_next_due_at\(s\.aid, 1, c\."time" \+ interval '1 second'\)\s*- c\."time"\)\s*ELSE fn_video_collection_interval_secs\(c\.next_priority\)\s*END\s*\) \* interval '1 second'/,
+  );
 });
 
 test("daily refresh falls back to yesterday's row and stores the date it used", async () => {
@@ -378,7 +450,25 @@ test("due minute video decoding preserves the function Watch Later array", async
   ]);
   assert.match(
     queries[0]?.sql ?? "",
-    /SELECT aid, last_view, near_gate, due_at, watch_later_managed_account_ids FROM fn_select_due_minute_videos/,
+    /due\.near_gate OR EXISTS \(\s*SELECT 1 FROM video_collection_state AS state\s+WHERE state\.aid = due\.aid AND state\.priority = 1\s*\) AS near_gate/,
   );
   assert.deepEqual(queries[0]?.values, [now, 50]);
+});
+
+test("the next due time is looked up after the caller's timestamp", async () => {
+  const queries: { sql: string; values: unknown[] | undefined }[] = [];
+  const now = new Date("2026-08-20T13:45:00.000Z");
+  const pool = {
+    async query(sql: string, values?: unknown[]) {
+      queries.push({ sql, values });
+      return { rows: [{ due: "2026-08-20T13:45:00.001Z" }] };
+    },
+  } as unknown as Pool;
+
+  const due = await getNextMinuteDueAt(pool, now);
+
+  assert.deepEqual(due, new Date("2026-08-20T13:45:00.001Z"));
+  assert.deepEqual(queries, [
+    { sql: "SELECT fn_next_minute_due_at($1) AS due", values: [now] },
+  ]);
 });

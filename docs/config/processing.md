@@ -28,6 +28,7 @@ max_recommendation_depth = 1
 ```toml
 [processing.filtering]
 content_blacklist = []
+content_blacklist_unless_singer_named = []
 trace_required_tid_v2 = []
 trace_required_type_ids = []
 ```
@@ -35,8 +36,16 @@ trace_required_type_ids = []
 | TOML key | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `content_blacklist` | `CONTENT_BLACK_LIST` | `[]` | Keywords to exclude. |
+| `content_blacklist_unless_singer_named` | `CONTENT_BLACK_LIST_UNLESS_SINGER_NAMED` | `[]` | Keywords to exclude, with an exception for the description. |
 | `trace_required_tid_v2` | `TRACE_REQUIRED_TID_V2_LIST` | `[]` | `tid_v2` values where a video needs a virtual-singer trace. |
 | `trace_required_type_ids` | `TRACE_REQUIRED_TYPE_ID_LIST` | `[]` | The same by video type, for videos whose `tid_v2` is missing or 0. |
+
+A keyword in `content_blacklist_unless_singer_named` rejects a video when it is
+in the title or tags. In the description it rejects only when the title, tags and
+description name no voicebank, singing engine or vocal-synth community; campaign
+names and the matched-song tag do not count. This suits a phrase such as
+`人声本家`, which the description of a virtual singer's cover uses to point to a
+human original. A keyword that is also in `content_blacklist` rejects everywhere.
 
 The two `trace_required_*` lists are for general zones, such as original music or
 hand-drawn animation, which hold videos about virtual singers beside many others.
@@ -58,8 +67,8 @@ Any of these counts as a trace:
 The matched-song tag is read from the fetched video and not stored.
 `scripts/build-song-titles.mjs` builds the title list from per-title counts.
 
-For environment variables, list values are comma-separated. The blacklist is
-applied after the video allowlists; matching an allowlist never bypasses it.
+For environment variables, list values are comma-separated. Both blacklists are
+applied after the video allowlists; matching an allowlist never bypasses them.
 
 ## Video allowlists and the recommendation whitelist
 

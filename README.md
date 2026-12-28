@@ -196,6 +196,11 @@ Supported JSON fields are:
 - `filter`: structured selection over stored `processed_videos`.
 - `fixAids`: repair aid/bvid mismatches before processing videos.
 
+A refetch that finds a video public and passing the rules clears its deleted
+mark and lets it be sampled again. While minute sampling is enabled, the service
+does this by itself at 04:00 UTC for up to 200 videos marked deleted whose daily
+view count still rose, starting with those checked longest ago.
+
 Filter example:
 
 ```bash

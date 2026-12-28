@@ -138,8 +138,9 @@ The application does not decide monitoring itself.
 
 Only rows the whitelist itself excluded (`monitor_source = 'whitelist_excluded'`)
 can be brought back by the whitelist, and only when it later admits them. In
-addition, when a stored video that was filtered out passes the filter on a new
-fetch, the application resets its `-1` priority to `0` before the trigger runs.
+addition, when a new fetch finds a stored video that was filtered out or marked
+deleted to be public and passing the filter, the application resets its `-1`
+priority to `0` before the trigger runs.
 Other disabled rows stay disabled.
 
 ### Formal labels come before the whitelist

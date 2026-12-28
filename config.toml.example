@@ -82,7 +82,7 @@ target_delta_upper = 200
 min_positive_priority = 1
 max_positive_priority = 720
 bootstrap_priority = 10
-bootstrap_ttl_hours = 24
+bootstrap_ttl_hours = 55
 processed_backfill_new_video_age_days = 7
 collection_business_timezone = "Asia/Shanghai"
 
@@ -108,6 +108,8 @@ max_recommendation_depth = 1
 [processing.filtering]
 # Content filtering settings
 content_blacklist = []         # Array of content blacklist keywords
+# Keywords that reject in the title or tags, and in the description only when no virtual singer is named; env: CONTENT_BLACK_LIST_UNLESS_SINGER_NAMED
+# content_blacklist_unless_singer_named = ["人声本家"]
 # Zones where a video needs a trace of a virtual singer; env: TRACE_REQUIRED_TID_V2_LIST, TRACE_REQUIRED_TYPE_ID_LIST
 # trace_required_tid_v2 = [2016, 2021, 2024, 2025, 2026, 2027, 2037]  # by tid_v2
 # trace_required_type_ids = [28, 47, 59, 130, 244]                    # by type_id, for videos without tid_v2

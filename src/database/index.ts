@@ -119,6 +119,7 @@ import {
   type BvidListQuery,
   getAllProcessedIds,
   getBvidList,
+  getMarkedVideosWithDailyGain,
   getProcessedVideoAids,
   getProcessedVideoAidsMissingPidV2,
   getProcessedVideoIds,
@@ -353,6 +354,13 @@ export class Database {
     notes?: VideoDeletionNotes,
   ): Promise<bigint> {
     return markVideoDeleted(this.ensurePool(), identity, notes);
+  }
+
+  public async getMarkedVideosWithDailyGain(
+    date: string,
+    limit: number,
+  ): Promise<string[]> {
+    return getMarkedVideosWithDailyGain(this.ensurePool(), date, limit);
   }
 
   /**
@@ -601,8 +609,8 @@ export class Database {
 
   // ===== Queue-free minute collection =====
 
-  public async getNextMinuteDueAt(): Promise<Date | null> {
-    return getNextMinuteDueAt(this.ensurePool());
+  public async getNextMinuteDueAt(now?: Date): Promise<Date | null> {
+    return getNextMinuteDueAt(this.ensurePool(), now);
   }
 
   public async selectDueMinuteVideos(

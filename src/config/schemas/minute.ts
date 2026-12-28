@@ -15,7 +15,7 @@ export const minuteSchema = z.object({
   minPositivePriority: z.coerce.number().int().positive().default(1),
   maxPositivePriority: z.coerce.number().int().positive().default(720),
   bootstrapPriority: z.coerce.number().int().positive().default(10),
-  bootstrapTtlHours: z.coerce.number().int().positive().max(24).default(24),
+  bootstrapTtlHours: z.coerce.number().int().positive().max(55).default(55),
   processedBackfillNewVideoAgeDays: z.coerce
     .number()
     .int()
@@ -80,7 +80,7 @@ export function createMinuteConfig(
     bootstrapTtlHours: getConfigValue(
       ["minute", "bootstrap_ttl_hours"],
       "MINUTE_BOOTSTRAP_TTL_HOURS",
-      24,
+      55,
     ),
     processedBackfillNewVideoAgeDays: getConfigValue(
       ["minute", "processed_backfill_new_video_age_days"],
