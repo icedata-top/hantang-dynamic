@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Keeps sampling a new video after its first daily row: the daily refresh leaves
+  priority and due time unchanged until it can compute a daily or weekly gain. The
+  trial may last up to 55 hours, the new default of `bootstrap_ttl_hours`; raise it
+  in `config.toml` if it is set there, and re-run `pnpm init-schema`.
+- Limits each sample's change of the sampling interval to a factor of two, and to
+  at most twice the interval of the daily gain. Previously one sample with a low
+  gain could move a video straight to a 12-hour interval. Re-run
+  `pnpm init-schema`.
+- Samples all videos at interval 1 together every 75 seconds, in as few requests
+  as `claim_batch_size` allows. Previously their due times drifted apart and some
+  waited up to 30 seconds for a batch to fill. A video close to a view gate is
+  still sampled earlier. Re-run `pnpm init-schema`.
+- Fixes the minute handler sometimes sleeping past a due time when its timer fired
+  just before it, which delayed sampling by up to 60 seconds.
+- Adds `processing.filtering.content_blacklist_unless_singer_named` (environment
+  variable `CONTENT_BLACK_LIST_UNLESS_SINGER_NAMED`, empty by default). Its keywords
+  reject a video in the title or tags, and in the description only when no virtual
+  singer is named. To accept virtual singers' covers that credit a human original,
+  move `人声本家` from `content_blacklist` to this list.
+- Lifts the deleted mark when a refetch finds the video public and passing the
+  rules, so it can be sampled again. While minute sampling is enabled, the service
+  also refetches up to 200 marked videos whose daily view count still rose, every
+  day at 04:00 UTC.
 - Adds `processing.filtering.trace_required_tid_v2` and
   `trace_required_type_ids` (environment variables `TRACE_REQUIRED_TID_V2_LIST`
   and `TRACE_REQUIRED_TYPE_ID_LIST`, both empty by default). In the listed zones,
