@@ -173,6 +173,27 @@ test("minute sample keeps the interval within a factor of two and the daily limi
   );
 });
 
+test("a view gate can only bring an interval-1 video forward from its shared due time", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const trigger = queries.find((sql) =>
+    sql.includes("fn_apply_video_minute_collection_update()"),
+  );
+  assert.ok(trigger);
+  assert.match(
+    trigger,
+    /least\(\s*greatest\(c\.gate_dist \/ c\.delta \* c\.sample_secs \/ 3, 5\),\s*CASE WHEN c\.next_priority = 1\s+THEN extract\(epoch from\s+fn_video_collection_next_due_at\(s\.aid, 1, c\."time" \+ interval '1 second'\)\s*- c\."time"\)\s*ELSE fn_video_collection_interval_secs\(c\.next_priority\)\s*END\s*\) \* interval '1 second'/,
+  );
+});
+
 test("daily refresh falls back to yesterday's row and stores the date it used", async () => {
   const queries: string[] = [];
   const pool = {
@@ -428,7 +449,7 @@ test("due minute video decoding preserves the function Watch Later array", async
   ]);
   assert.match(
     queries[0]?.sql ?? "",
-    /SELECT aid, last_view, near_gate, due_at, watch_later_managed_account_ids FROM fn_select_due_minute_videos/,
+    /due\.near_gate OR EXISTS \(\s*SELECT 1 FROM video_collection_state AS state\s+WHERE state\.aid = due\.aid AND state\.priority = 1\s*\) AS near_gate/,
   );
   assert.deepEqual(queries[0]?.values, [now, 50]);
 });

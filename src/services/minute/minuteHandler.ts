@@ -345,12 +345,13 @@ export class MinuteHandler {
    * Main loop with batch-accumulation.
    *
    * Non-gate videos are held until one of three flush triggers fires:
-   *   1. A near-gate video appears among the due set
+   *   1. A near-gate or interval-1 video appears among the due set
    *   2. The due set reaches {@link config.minute.claimBatchSize} (SELECT limit)
    *   3. The earliest pending video has been due for ≥ {@link BATCH_TIMEOUT_MS}
    *
    * Gate videos cause an immediate flush of the entire due set (including any
    * non-gate videos that have accumulated), so gate latency stays minimal.
+   * Interval-1 videos fall due together every 75 s and leave the same way.
    */
   private async loop(signal: AbortSignal): Promise<void> {
     while (this.isRunning) {

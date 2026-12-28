@@ -965,13 +965,20 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
             WHEN c.next_priority <= 0 THEN NULL
 
             -- Near gate + observed growth → progressive acceleration
-            -- interval = est_seconds_to_gate / 3, clamped to [5s, priority interval]
+            -- interval = est_seconds_to_gate / 3, clamped to [5s, priority interval].
+            -- At interval 1 the upper limit is the next grid slot instead, so
+            -- those videos fall due together unless the gate comes first.
             WHEN c.gate_dist IS NOT NULL
              AND c.delta > 0
              AND c.sample_secs > 0
             THEN c."time" + least(
                 greatest(c.gate_dist / c.delta * c.sample_secs / 3, 5),
-                fn_video_collection_interval_secs(c.next_priority)
+                CASE WHEN c.next_priority = 1
+                  THEN extract(epoch from
+                    fn_video_collection_next_due_at(s.aid, 1, c."time" + interval '1 second')
+                      - c."time")
+                  ELSE fn_video_collection_interval_secs(c.next_priority)
+                END
               ) * interval '1 second'
 
             -- Normal schedule: find the next grid-aligned slot strictly after

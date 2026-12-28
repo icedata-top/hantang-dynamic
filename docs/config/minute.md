@@ -76,11 +76,12 @@ minutes after the previous cycle began and obtains new snapshots.
 
 Daily inserts also refresh state through the `video_daily` trigger. This updates
 priority and due time; it does not insert minute samples directly. While it
-has neither a daily nor a weekly gain for a video that is being sampled, it
-leaves priority and due time unchanged, unless it disables the video. A video
-with no view count for the current business date, because its row is missing or
-has none, is measured from yesterday's row, against the rows one and seven days
-before it, so rows that arrive after the date change still count.
+has neither a daily nor a weekly gain figure for a video that is being sampled,
+it leaves priority and due time unchanged, unless it disables the video. A
+measured gain of zero is a gain figure. A video with no view count for the
+current business date, because its row is missing or has none, is measured from
+yesterday's row, against the rows one and seven days before it, so rows that
+arrive after the date change still count.
 `last_daily_record_date` holds the date of the row used.
 
 When authoritative video detail handling confirms deletion or unavailability,
@@ -129,6 +130,17 @@ would gain `target_delta_per_sample` views at that rate, within
 
 The next daily refresh replaces the result with the priority from the daily
 data.
+
+## Shared departure at interval 1
+
+Bilibili updates view counters about every 75 seconds, so a video at interval
+`1` is sampled every 75 seconds. All of these videos fall due at the same times,
+whatever second their last sample was taken in. A video close to a view gate can
+fall due earlier; after that sample it returns to the shared times.
+
+Due videos normally wait up to 30 seconds to fill a batch. When a video at
+interval `1` or close to a view gate is due, the whole due set is sampled at
+once, in batches of up to `claim_batch_size` videos.
 
 ## Fields
 
