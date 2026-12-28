@@ -117,6 +117,7 @@ import {
   type BvidListQuery,
   getAllProcessedIds,
   getBvidList,
+  getMarkedVideosWithDailyGain,
   getProcessedVideoAids,
   getProcessedVideoAidsMissingPidV2,
   getProcessedVideoIds,
@@ -351,6 +352,13 @@ export class Database {
     notes?: VideoDeletionNotes,
   ): Promise<bigint> {
     return markVideoDeleted(this.ensurePool(), identity, notes);
+  }
+
+  public async getMarkedVideosWithDailyGain(
+    date: string,
+    limit: number,
+  ): Promise<string[]> {
+    return getMarkedVideosWithDailyGain(this.ensurePool(), date, limit);
   }
 
   /**

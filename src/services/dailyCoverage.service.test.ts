@@ -6,20 +6,24 @@ import type { Pool } from "pg";
 import { config } from "../config";
 import { Database } from "../database";
 import { getDailyRefreshCoverage } from "../database/stats";
+import { getMarkedVideosWithDailyGain } from "../database/videos";
 import { logger } from "../utils/logger";
 import { startDailyCoverageCheck } from "./dailyCoverage.service";
+import { DetailsService } from "./details.service";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 const originalTelegram = { ...config.notifications.telegram };
 const originalEmail = config.notifications.email.enabled;
 const originalHttp = config.notifications.http.enabled;
+const originalProxy = config.bilibili.apiProxyUrl;
 
-/** The two PostgreSQL tables, in DuckDB so the real query counts the rows. */
+/** The PostgreSQL tables, in DuckDB so the real query counts the rows. */
 let tables: DuckDBConnection;
 let warnings: string[];
 let errors: unknown[][];
 let checks: number;
+let refetched: unknown[][];
 let databaseDown: boolean;
 let stop: () => void;
 
@@ -27,14 +31,35 @@ beforeEach(async () => {
   tables = await (await DuckDBInstance.create(":memory:")).connect();
   await tables.run(`
     CREATE TABLE video_collection_state (
-      aid BIGINT PRIMARY KEY, last_daily_record_date DATE
+      aid BIGINT PRIMARY KEY, last_daily_record_date DATE,
+      latest_daily_delta BIGINT
     );
     CREATE TABLE video_static (aid BIGINT PRIMARY KEY);
+    CREATE TABLE processed_videos (
+      aid BIGINT PRIMARY KEY, bvid VARCHAR, is_deleted BOOLEAN,
+      updated_at TIMESTAMPTZ
+    );
   `);
   warnings = [];
   errors = [];
   checks = 0;
+  refetched = [];
   databaseDown = false;
+  config.bilibili.apiProxyUrl = undefined;
+  mock.method(
+    DetailsService.prototype,
+    "processVideoById",
+    async (...args: unknown[]) => {
+      refetched.push(args);
+      return { video: null, relatedVideos: [] };
+    },
+  );
+  mock.method(
+    Database.getInstance(),
+    "getMarkedVideosWithDailyGain",
+    async (date: string, limit: number) =>
+      getMarkedVideosWithDailyGain(tablesPool(), date, limit),
+  );
   Object.assign(config.notifications.telegram, {
     enabled: true,
     warningEnabled: true,
@@ -55,14 +80,7 @@ beforeEach(async () => {
     async (date: string) => {
       checks++;
       if (databaseDown) throw new Error("PostgreSQL unavailable");
-      return getDailyRefreshCoverage(
-        {
-          query: async (sql: string, values: string[]) => ({
-            rows: (await tables.runAndReadAll(sql, values)).getRowObjectsJson(),
-          }),
-        } as unknown as Pool,
-        date,
-      );
+      return getDailyRefreshCoverage(tablesPool(), date);
     },
   );
   // 20:00 in Beijing on the 26th; the next check is on the 27th at 04:00 UTC.
@@ -80,8 +98,17 @@ afterEach(() => {
   Object.assign(config.notifications.telegram, originalTelegram);
   config.notifications.email.enabled = originalEmail;
   config.notifications.http.enabled = originalHttp;
+  config.bilibili.apiProxyUrl = originalProxy;
   tables.closeSync();
 });
+
+function tablesPool(): Pool {
+  return {
+    query: async (sql: string, values: (string | number)[]) => ({
+      rows: (await tables.runAndReadAll(sql, values)).getRowObjectsJson(),
+    }),
+  } as unknown as Pool;
+}
 
 /** Videos last refreshed from the row of `date`, known to video_static or not. */
 async function store(
@@ -91,7 +118,7 @@ async function store(
 ) {
   const range = `range(${from}, ${from + count}) t(aid)`;
   await tables.run(
-    `INSERT INTO video_collection_state SELECT aid, DATE '${date}' FROM ${range}`,
+    `INSERT INTO video_collection_state SELECT aid, DATE '${date}', 0 FROM ${range}`,
   );
   if (known)
     await tables.run(`INSERT INTO video_static SELECT aid FROM ${range}`);
@@ -161,6 +188,57 @@ test("the check runs daily at 04:00 UTC, also after a failed query", async () =>
   await advance(1);
   assert.equal(checks, 2);
   assert.match(warnings.join(), /for 2026-12-28 /);
+});
+
+/** A video stored with its mark, last checked `daysAgo`, and its daily gain. */
+async function storeMarked(
+  aid: number,
+  {
+    deleted = true,
+    gain = 5 as number | null,
+    date = "2026-12-27",
+    daysAgo = 0,
+  } = {},
+) {
+  await tables.run(
+    `INSERT INTO processed_videos VALUES (${aid}, 'BV${aid}', ${deleted},
+       TIMESTAMPTZ '2026-12-26 00:00:00Z' - INTERVAL ${daysAgo} DAY)`,
+  );
+  await tables.run(
+    `INSERT INTO video_collection_state VALUES (${aid}, DATE '${date}', ${gain})`,
+  );
+}
+
+test("the daily run refetches the marked videos that show a daily gain", async () => {
+  await storeMarked(1);
+  await storeMarked(2, { date: "2026-12-26", daysAgo: 1 });
+  await storeMarked(3, { gain: 0 });
+  await storeMarked(4, { gain: null });
+  await storeMarked(5, { date: "2026-12-25" });
+  await storeMarked(6, { deleted: false });
+
+  await advance(16 * HOUR);
+
+  assert.deepEqual(
+    refetched.map(([bvid]) => bvid),
+    ["BV2", "BV1"],
+  );
+  assert.deepEqual(refetched[0]?.[1], {
+    processRelated: false,
+    storeOwner: false,
+    skipCacheCheck: true,
+  });
+});
+
+test("a run takes the marked videos checked longest ago up to its limit", async () => {
+  await storeMarked(1);
+  await storeMarked(2, { daysAgo: 2 });
+  await storeMarked(3, { daysAgo: 1 });
+
+  assert.deepEqual(
+    await getMarkedVideosWithDailyGain(tablesPool(), "2026-12-27", 2),
+    ["BV2", "BV3"],
+  );
 });
 
 test("a stopped check does not run", async () => {

@@ -121,7 +121,7 @@ function releaseCall(calls: QueryCall[]) {
   return calls[index].values?.[0];
 }
 
-test("a stored rejected video is released before the state upsert only when it passes", async () => {
+test("a stored rejected or marked video is released before the state upsert only when it passes", async () => {
   const rejected = { aid: "42", is_filtered: false, is_deleted: false };
   const cases = [
     { stored: [rejected], passes: true, released: ["42"] },
@@ -132,7 +132,22 @@ test("a stored rejected video is released before the state upsert only when it p
     },
     { stored: [rejected], passes: false },
     { stored: [rejected], passes: true, is_deleted: true },
-    { stored: [{ ...rejected, is_deleted: true }], passes: true },
+    {
+      stored: [{ ...rejected, is_deleted: true }],
+      passes: true,
+      released: ["42"],
+    },
+    {
+      stored: [{ ...rejected, is_filtered: true, is_deleted: true }],
+      passes: true,
+      released: ["42"],
+    },
+    { stored: [{ ...rejected, is_deleted: true }], passes: false },
+    {
+      stored: [{ ...rejected, is_deleted: true }],
+      passes: true,
+      is_deleted: true,
+    },
     { stored: [{ ...rejected, is_filtered: true }], passes: true },
     { stored: [], passes: true },
   ];
@@ -154,7 +169,7 @@ test("a full-detail batch releases only its newly passing videos", async () => {
       { aid: "5", is_filtered: false, is_deleted: false },
       { aid: "1", is_filtered: false, is_deleted: false },
       { aid: "2", is_filtered: true, is_deleted: false },
-      { aid: "3", is_filtered: false, is_deleted: true },
+      { aid: "3", is_filtered: true, is_deleted: true },
       { aid: "4", is_filtered: false, is_deleted: false },
     ],
   });
@@ -172,7 +187,7 @@ test("a full-detail batch releases only its newly passing videos", async () => {
   ]);
 
   assert.deepEqual(calls[1]?.values, [["5", "1", "2", "3", "4"]]);
-  assert.deepEqual(releaseCall(calls), ["1"]);
+  assert.deepEqual(releaseCall(calls), ["1", "3"]);
 });
 
 test("processed video insert rolls back when collection state upsert fails", async () => {
