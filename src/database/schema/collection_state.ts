@@ -895,38 +895,34 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
              AND l.latest_view >= s.next_gate_value
             THEN s.next_gate_value
           END AS crossed_gate,
-          -- Bidirectional adaptive priority from observed growth rate.
-          -- If the per-sample delta falls outside [targetDeltaLower, targetDeltaUpper],
-          -- the current priority doesn't match reality.  Compute the correct
-          -- priority from the implied daily rate (delta / sample_secs * 86400).
-          --   delta > upper → sampling too slowly → least(current, calc)
-          --   delta < lower → sampling too densely → greatest(current, calc)
-          -- This replaces the old burst mechanism (delta >= 500 → priority=1)
-          -- which was both too aggressive (slammed to 1) and too blunt (didn't
-          -- account for sample interval length).
+          -- Each stored sample with a gain moves the interval towards the one
+          -- its growth rate asks for, by at most a factor of two, and never
+          -- beyond twice the interval of the daily gain (the maximum interval
+          -- when there is none).  A row that is not being sampled (0 or -2)
+          -- needs a gain over targetDeltaUpper and has no interval to stay
+          -- near, so only the daily limit applies to it.
           CASE
             WHEN s.priority = -1 THEN -1
-            WHEN p.previous_view IS NOT NULL
-             AND p.previous_time IS NOT NULL
-             AND extract(epoch from l."time" - p.previous_time) > 0
-             AND l.latest_view - p.previous_view > ${config.minute.targetDeltaUpper}
+            WHEN extract(epoch from l."time" - p.previous_time) > 0
+             AND l.latest_view - p.previous_view > CASE
+                   WHEN s.priority > 0 THEN 0
+                   ELSE ${config.minute.targetDeltaUpper}
+                 END
             THEN least(
-              CASE WHEN s.priority > 0 THEN s.priority ELSE ${config.minute.maxPositivePriority} END,
-              fn_video_collection_priority(
-                ((l.latest_view - p.previous_view)::numeric
-                 / extract(epoch from l."time" - p.previous_time) * 86400)::bigint
-              )
-            )
-            WHEN p.previous_view IS NOT NULL
-             AND p.previous_time IS NOT NULL
-             AND extract(epoch from l."time" - p.previous_time) > 0
-             AND l.latest_view - p.previous_view < ${config.minute.targetDeltaLower}
-             AND s.priority > 0
-            THEN greatest(
-              s.priority,
-              fn_video_collection_priority(
-                ((l.latest_view - p.previous_view)::numeric
-                 / extract(epoch from l."time" - p.previous_time) * 86400)::bigint
+              greatest(
+                -- At least 1 view a day: a rate rounded to 0 would give 0.
+                fn_video_collection_priority(greatest(
+                  ((l.latest_view - p.previous_view)::numeric
+                   / extract(epoch from l."time" - p.previous_time) * 86400)::bigint,
+                  1
+                )),
+                (s.priority + 1) / 2
+              ),
+              -- NULL for a row without an interval; least() ignores it.
+              CASE WHEN s.priority > 0 THEN s.priority * 2 END,
+              2 * COALESCE(
+                NULLIF(fn_video_collection_priority(s.latest_daily_delta), 0),
+                ${config.minute.maxPositivePriority}
               )
             )
             ELSE s.priority

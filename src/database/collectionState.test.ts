@@ -146,6 +146,33 @@ test("daily refresh keeps a sampled row without a gain, after the lock check", a
   assert.ok(schemaSql.includes(`${locked} NULL ${keep}.next_minute_due_at`));
 });
 
+test("minute sample keeps the interval within a factor of two and the daily limit", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const trigger = queries
+    .find((sql) => sql.includes("fn_apply_video_minute_collection_update()"))
+    ?.replace(/--[^\n]*/g, "")
+    .replace(/\s+/g, " ");
+  assert.ok(trigger);
+  assert.match(trigger, /WHEN s\.priority = -1 THEN -1 /);
+  assert.ok(trigger.includes("(s.priority + 1) / 2 ), "));
+  assert.ok(
+    trigger.includes("CASE WHEN s.priority > 0 THEN s.priority * 2 END, "),
+  );
+  assert.match(
+    trigger,
+    /2 \* COALESCE\( NULLIF\(fn_video_collection_priority\(s\.latest_daily_delta\), 0\), \d+ \) \) ELSE s\.priority END AS next_priority/,
+  );
+});
+
 test("daily refresh falls back to yesterday's row and stores the date it used", async () => {
   const queries: string[] = [];
   const pool = {
