@@ -10,6 +10,8 @@ const CHECK_HOUR_UTC = 4;
 const MIN_SHARE = 0.9;
 /** Videos marked deleted that one day's run refetches at most. */
 const MAX_REFETCHED = 200;
+/** PostgreSQL error code of a statement canceled by its timeout. */
+const QUERY_CANCELED = "57014";
 
 function businessDate(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -40,10 +42,17 @@ async function checkDailyCoverage(): Promise<void> {
  */
 async function refetchMarkedVideos(): Promise<void> {
   const db = Database.getInstance();
-  const bvids = await db.getMarkedVideosWithDailyGain(
-    businessDate(),
-    MAX_REFETCHED,
-  );
+  let bvids: string[];
+  try {
+    bvids = await db.getMarkedVideosWithDailyGain(
+      businessDate(),
+      MAX_REFETCHED,
+    );
+  } catch (error) {
+    if ((error as { code?: string }).code !== QUERY_CANCELED) throw error;
+    logger.warn("Selection of marked videos to refetch timed out:", error);
+    return;
+  }
   if (bvids.length === 0) return;
   logger.info(
     `Refetching ${bvids.length} videos marked deleted that still gain views`,
