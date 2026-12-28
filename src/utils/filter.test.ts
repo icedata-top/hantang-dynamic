@@ -16,6 +16,7 @@ type Rules = {
   copyrightTypes?: number[];
   contentKeywords?: string[];
   contentBlacklist?: string[];
+  contentBlacklistUnlessSingerNamed?: string[];
   traceRequiredTidV2?: number[];
   traceRequiredTypeIds?: number[];
 };
@@ -30,6 +31,8 @@ async function passes(rules: Rules, videoData: VideoData): Promise<boolean> {
     copyrightTypes: video.copyrightTypes,
     contentKeywords: video.contentKeywords,
     contentBlacklist: filtering.contentBlacklist,
+    contentBlacklistUnlessSingerNamed:
+      filtering.contentBlacklistUnlessSingerNamed,
     traceRequiredTidV2: filtering.traceRequiredTidV2,
     traceRequiredTypeIds: filtering.traceRequiredTypeIds,
   };
@@ -38,6 +41,8 @@ async function passes(rules: Rules, videoData: VideoData): Promise<boolean> {
   video.copyrightTypes = rules.copyrightTypes ?? [];
   video.contentKeywords = rules.contentKeywords ?? [];
   filtering.contentBlacklist = rules.contentBlacklist ?? [];
+  filtering.contentBlacklistUnlessSingerNamed =
+    rules.contentBlacklistUnlessSingerNamed ?? [];
   filtering.traceRequiredTidV2 = rules.traceRequiredTidV2 ?? [];
   filtering.traceRequiredTypeIds = rules.traceRequiredTypeIds ?? [];
   try {
@@ -48,6 +53,8 @@ async function passes(rules: Rules, videoData: VideoData): Promise<boolean> {
     video.copyrightTypes = saved.copyrightTypes;
     video.contentKeywords = saved.contentKeywords;
     filtering.contentBlacklist = saved.contentBlacklist;
+    filtering.contentBlacklistUnlessSingerNamed =
+      saved.contentBlacklistUnlessSingerNamed;
     filtering.traceRequiredTidV2 = saved.traceRequiredTidV2;
     filtering.traceRequiredTypeIds = saved.traceRequiredTypeIds;
   }
@@ -126,6 +133,35 @@ test("blacklist: a matching keyword blocks even when every allowlist passes", as
     await passes(rules, makeVideo({ type_id: 999, title: "miku spam" })),
     false,
   );
+});
+
+test("singer-exempt blacklist: only a description that names a singer is let through", async () => {
+  const rules = { contentBlacklistUnlessSingerNamed: ["人声本家"] };
+  const description = "人声本家：某歌手";
+  for (const overrides of [
+    { title: "人声本家 洛天依" },
+    { title: "洛天依翻唱", tag: "人声本家" },
+    { description },
+    // A campaign name is no singer's name.
+    { description, tag: "虚拟歌手创作赛" },
+  ]) {
+    assert.equal(
+      await passes(rules, makeVideo(overrides)),
+      false,
+      JSON.stringify(overrides),
+    );
+  }
+  for (const overrides of [
+    { description, title: "洛天依翻唱" },
+    { description, tag: "言和" },
+    { description: `初音ミク ${description}` },
+  ]) {
+    assert.equal(
+      await passes(rules, makeVideo(overrides)),
+      true,
+      JSON.stringify(overrides),
+    );
+  }
 });
 
 test("an empty tid_v2 list leaves the type check on type_ids for any tid_v2", async () => {

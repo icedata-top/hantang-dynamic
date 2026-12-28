@@ -215,6 +215,17 @@ const VOICE_CHANGER = anyOf([`so-?vits|${A}(?:rvc|ddsp)${Z}|变声器`]);
 const hasVocalSynthWord = (text: string) =>
   [NAME, GENERIC, PRODUCER, CUT_UP_VOICE, AMBIGUOUS].some((p) => p.test(text));
 
+/** Whether the title, tags or description name a voicebank, engine or community. */
+export function namesVirtualSinger(
+  video: Pick<VideoData, "title" | "tag" | "description">,
+): boolean {
+  return NAME.test(
+    withoutCampaigns(
+      `${normalize(video.title)} ; ${normalize(video.tag)} ; ${normalize(video.description)}`,
+    ),
+  );
+}
+
 /**
  * The kind of video that is never collected, whatever it names: an instrumental
  * performance of a vocal-synth song, or a cover made by AI voice conversion.
