@@ -123,6 +123,29 @@ test("daily refresh terminals deleted and filtered state and excludes it", async
   assert.match(schemaSql, /FROM video_collection_state\s+WHERE priority > 0/);
 });
 
+test("daily refresh keeps a sampled row without a gain, after the lock check", async () => {
+  const queries: string[] = [];
+  const pool = {
+    async query(sql: string) {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as Pool;
+
+  await initCollectionStateSchema(pool);
+
+  const schemaSql = queries
+    .join("\n")
+    .replace(/--[^\n]*/g, "")
+    .replace(/\s+/g, " ");
+  const keep =
+    "WHEN EXCLUDED.latest_daily_delta IS NULL AND EXCLUDED.weekly_avg_daily_delta IS NULL AND video_collection_state.priority > 0 THEN video_collection_state";
+  const locked =
+    "WHEN video_collection_state.priority = -1 OR EXCLUDED.priority = -1 THEN";
+  assert.ok(schemaSql.includes(`${locked} -1 ${keep}.priority`));
+  assert.ok(schemaSql.includes(`${locked} NULL ${keep}.next_minute_due_at`));
+});
+
 test("daily refresh falls back to yesterday's row and stores the date it used", async () => {
   const queries: string[] = [];
   const pool = {

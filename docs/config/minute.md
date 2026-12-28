@@ -14,7 +14,7 @@ target_delta_upper = 200
 min_positive_priority = 1
 max_positive_priority = 720
 bootstrap_priority = 10
-bootstrap_ttl_hours = 24
+bootstrap_ttl_hours = 55
 processed_backfill_new_video_age_days = 7
 collection_business_timezone = "Asia/Shanghai"
 ```
@@ -120,7 +120,7 @@ rescheduling and increments
 | `min_positive_priority` | `MINUTE_MIN_POSITIVE_PRIORITY` | `1` | Minimum positive interval in minutes. |
 | `max_positive_priority` | `MINUTE_MAX_POSITIVE_PRIORITY` | `720` | Maximum positive interval in minutes. |
 | `bootstrap_priority` | `MINUTE_BOOTSTRAP_PRIORITY` | `10` | Initial interval for newly tracked videos. |
-| `bootstrap_ttl_hours` | `MINUTE_BOOTSTRAP_TTL_HOURS` | `24` | Maximum bootstrap window. |
+| `bootstrap_ttl_hours` | `MINUTE_BOOTSTRAP_TTL_HOURS` | `55` | Maximum bootstrap window, at most 55. It ends earlier once a daily or weekly gain is known. |
 | `processed_backfill_new_video_age_days` | `MINUTE_PROCESSED_BACKFILL_NEW_VIDEO_AGE_DAYS` | `7` | Age cutoff for processed-video bootstrap. |
 | `collection_business_timezone` | `MINUTE_COLLECTION_BUSINESS_TIMEZONE` | `Asia/Shanghai` | Business date timezone for daily refresh. |
 

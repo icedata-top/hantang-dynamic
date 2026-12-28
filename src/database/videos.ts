@@ -596,7 +596,7 @@ export async function markVideosProcessedWithCollectionState(
         payload,
         now,
         options?.bootstrapPriority ?? 10,
-        options?.bootstrapTtlHours ?? 24,
+        options?.bootstrapTtlHours ?? 55,
         options?.bootstrapLabelContentTypes ?? ["vocaloid", "maybe_vocaloid"],
         options?.bootstrapLabelOrigin ?? "rule",
         options?.bootstrapLabelWriters ?? [

@@ -82,7 +82,7 @@ target_delta_upper = 200
 min_positive_priority = 1
 max_positive_priority = 720
 bootstrap_priority = 10
-bootstrap_ttl_hours = 24
+bootstrap_ttl_hours = 55
 processed_backfill_new_video_age_days = 7
 collection_business_timezone = "Asia/Shanghai"
 

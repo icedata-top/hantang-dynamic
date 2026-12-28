@@ -446,10 +446,20 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         END,
         priority = CASE
           WHEN video_collection_state.priority = -1 OR EXCLUDED.priority = -1 THEN -1
+          -- No gain figure yet: nothing to calculate from, so a row that is
+          -- being sampled stays as it is (the trial of a new video).
+          WHEN EXCLUDED.latest_daily_delta IS NULL
+           AND EXCLUDED.weekly_avg_daily_delta IS NULL
+           AND video_collection_state.priority > 0
+          THEN video_collection_state.priority
           ELSE EXCLUDED.priority
         END,
         next_minute_due_at = CASE
           WHEN video_collection_state.priority = -1 OR EXCLUDED.priority = -1 THEN NULL
+          WHEN EXCLUDED.latest_daily_delta IS NULL
+           AND EXCLUDED.weekly_avg_daily_delta IS NULL
+           AND video_collection_state.priority > 0
+          THEN video_collection_state.next_minute_due_at
           WHEN EXCLUDED.priority > 0
            AND (video_collection_state.next_minute_due_at IS NULL
              OR video_collection_state.priority IS DISTINCT FROM EXCLUDED.priority)
@@ -624,7 +634,7 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         CASE WHEN is_new_video THEN 'bootstrap' ELSE 'processed_backfill' END,
         CASE WHEN is_new_video THEN p_bootstrap_priority ELSE 0 END,
         CASE
-          WHEN is_new_video THEN p_now + make_interval(hours => least(p_bootstrap_ttl_hours, 24))
+          WHEN is_new_video THEN p_now + make_interval(hours => least(p_bootstrap_ttl_hours, 55))
           ELSE NULL
         END,
         CASE
