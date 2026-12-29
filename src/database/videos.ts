@@ -877,25 +877,39 @@ export async function getUnexportedVideos(
 /**
  * Videos marked deleted whose view count still rose in the daily row of `date`
  * or of the day before. Marking a video again moves it to the end, so a limit
- * reaches all of them over several days.
+ * reaches all of them over several days. Marking also locks sampling
+ * (`priority = -1`), which spares most lookups in `processed_videos`. The query
+ * is canceled after 60 s.
  */
 export async function getMarkedVideosWithDailyGain(
-  pool: Pick<Pool, "query">,
+  pool: Pick<Pool, "connect">,
   date: string,
   limit: number,
 ): Promise<string[]> {
-  const { rows } = await pool.query(
-    `SELECT video.bvid
-     FROM video_collection_state AS state
-     JOIN processed_videos AS video ON video.aid = state.aid
-     WHERE video.is_deleted
-       AND state.latest_daily_delta > 0
-       AND state.last_daily_record_date >= $1::date - 1
-     ORDER BY video.updated_at, video.aid
-     LIMIT $2::integer`,
-    [date, limit],
-  );
-  return rows.map((row) => row.bvid as string);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL statement_timeout = '60s'");
+    const { rows } = await client.query(
+      `SELECT video.bvid
+       FROM video_collection_state AS state
+       JOIN processed_videos AS video ON video.aid = state.aid
+       WHERE video.is_deleted
+         AND state.priority = -1
+         AND state.latest_daily_delta > 0
+         AND state.last_daily_record_date >= $1::date - 1
+       ORDER BY video.updated_at, video.aid
+       LIMIT $2::integer`,
+      [date, limit],
+    );
+    await client.query("COMMIT");
+    return rows.map((row) => row.bvid as string);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 function deletedVideoInsert(

@@ -20,10 +20,9 @@ test("desired sets use deterministic 600/400 pools for one through three account
     assert.match(query, /LIMIT \(\$1 \* 3 \/ 5\)/);
     assert.match(query, /\(\$1 \* 2 \/ 5\)/);
     assert.match(query, /ORDER BY priority ASC, aid ASC/);
-    assert.match(
-      query,
-      /ORDER BY video\.pubdate DESC NULLS LAST, video\.aid DESC/,
-    );
+    // Plain DESC matches the (is_filtered, pubdate DESC) index; NULLS LAST would not.
+    assert.match(query, /video\.pubdate IS NOT NULL/);
+    assert.match(query, /ORDER BY video\.pubdate DESC, video\.aid DESC/);
     assert.deepEqual(values, [accounts * 1_000]);
   }
 });

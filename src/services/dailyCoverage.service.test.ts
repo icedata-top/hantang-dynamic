@@ -32,7 +32,7 @@ beforeEach(async () => {
   await tables.run(`
     CREATE TABLE video_collection_state (
       aid BIGINT PRIMARY KEY, last_daily_record_date DATE,
-      latest_daily_delta BIGINT
+      latest_daily_delta BIGINT, priority INTEGER
     );
     CREATE TABLE video_static (aid BIGINT PRIMARY KEY);
     CREATE TABLE processed_videos (
@@ -103,9 +103,16 @@ afterEach(() => {
 });
 
 function tablesPool(): Pool {
+  const query = async (sql: string, values: (string | number)[]) => ({
+    rows: (await tables.runAndReadAll(sql, values)).getRowObjectsJson(),
+  });
   return {
-    query: async (sql: string, values: (string | number)[]) => ({
-      rows: (await tables.runAndReadAll(sql, values)).getRowObjectsJson(),
+    query,
+    // Transaction statements are PostgreSQL's; only the SELECT reaches DuckDB.
+    connect: async () => ({
+      query: async (sql: string, values: (string | number)[]) =>
+        sql.startsWith("SELECT") ? query(sql, values) : { rows: [] },
+      release: () => {},
     }),
   } as unknown as Pool;
 }
@@ -118,7 +125,7 @@ async function store(
 ) {
   const range = `range(${from}, ${from + count}) t(aid)`;
   await tables.run(
-    `INSERT INTO video_collection_state SELECT aid, DATE '${date}', 0 FROM ${range}`,
+    `INSERT INTO video_collection_state SELECT aid, DATE '${date}', 0, 1 FROM ${range}`,
   );
   if (known)
     await tables.run(`INSERT INTO video_static SELECT aid FROM ${range}`);
@@ -198,6 +205,7 @@ async function storeMarked(
     gain = 5 as number | null,
     date = "2026-12-27",
     daysAgo = 0,
+    priority = -1,
   } = {},
 ) {
   await tables.run(
@@ -205,7 +213,7 @@ async function storeMarked(
        TIMESTAMPTZ '2026-12-26 00:00:00Z' - INTERVAL ${daysAgo} DAY)`,
   );
   await tables.run(
-    `INSERT INTO video_collection_state VALUES (${aid}, DATE '${date}', ${gain})`,
+    `INSERT INTO video_collection_state VALUES (${aid}, DATE '${date}', ${gain}, ${priority})`,
   );
 }
 
@@ -216,6 +224,7 @@ test("the daily run refetches the marked videos that show a daily gain", async (
   await storeMarked(4, { gain: null });
   await storeMarked(5, { date: "2026-12-25" });
   await storeMarked(6, { deleted: false });
+  await storeMarked(7, { priority: 0 });
 
   await advance(16 * HOUR);
 
@@ -239,6 +248,33 @@ test("a run takes the marked videos checked longest ago up to its limit", async 
     await getMarkedVideosWithDailyGain(tablesPool(), "2026-12-27", 2),
     ["BV2", "BV3"],
   );
+});
+
+test("a timed out selection of marked videos is warned about in the log", async () => {
+  const logged: unknown[][] = [];
+  mock.method(logger, "warn", (...args: unknown[]) => {
+    logged.push(args);
+  });
+  const select = mock.method(
+    Database.getInstance(),
+    "getMarkedVideosWithDailyGain",
+    async () => {
+      throw Object.assign(
+        new Error("canceling statement due to statement timeout"),
+        { code: "57014" },
+      );
+    },
+  );
+
+  await advance(16 * HOUR);
+  await advance(DAY);
+
+  assert.equal(select.mock.callCount(), 2);
+  assert.equal(
+    logged.filter(([message]) => /timed out/.test(String(message))).length,
+    2,
+  );
+  assert.deepEqual(errors, []);
 });
 
 test("a stopped check does not run", async () => {

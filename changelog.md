@@ -25,6 +25,9 @@ Upgrade notes:
 
 Changes:
 
+- Makes the Watch Later selection much lighter on the database: the newest videos
+  are read through the `(is_filtered, pubdate DESC)` index instead of sorting every
+  approved video. Videos without a publish date no longer fill that part of the pool.
 - A video is monitored when its `tid_v2` is whitelisted. A `tid_v2` of 0 or
   NULL means unknown. A monitored video with a known `tid_v2` that is not
   whitelisted is pulled out of monitoring, and is brought back only if the
