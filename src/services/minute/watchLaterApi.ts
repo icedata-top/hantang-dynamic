@@ -21,6 +21,7 @@ interface WatchLaterMutationRequestConfig {
   noRetry: true;
   rawApiErrors: true;
   timeout: number;
+  metadata: { expectedApiCodes: readonly number[] };
 }
 
 export interface WatchLaterMutationClient extends ToViewClient {
@@ -44,6 +45,10 @@ export interface WatchLaterSnapshot {
 }
 
 const WATCH_LATER_MEMBERSHIP_CAPACITY = 1_000;
+/** The list is full. */
+export const CAPACITY_BLOCKED_CODE = 90001;
+/** The video was deleted. */
+export const VIDEO_DELETED_CODE = 90003;
 
 export type WatchLaterMutationPrePostAbortReason =
   | "deadline"
@@ -65,7 +70,11 @@ function recordMutationResult(action: WatchLaterAction, code: number): void {
   watchLaterMutationsTotal.inc({
     action,
     outcome:
-      code === 0 ? "succeeded" : code === 90001 ? "capacity_blocked" : "failed",
+      code === 0
+        ? "succeeded"
+        : code === CAPACITY_BLOCKED_CODE
+          ? "capacity_blocked"
+          : "failed",
   });
 }
 
@@ -142,6 +151,9 @@ export async function mutateWatchLater(
           noRetry: true,
           rawApiErrors: true,
           timeout: MINUTE_REQUEST_TIMEOUT_MS,
+          metadata: {
+            expectedApiCodes: [CAPACITY_BLOCKED_CODE, VIDEO_DELETED_CODE],
+          },
         },
       );
       recordMutationResult(action, response.data.code);

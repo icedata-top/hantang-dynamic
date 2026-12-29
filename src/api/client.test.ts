@@ -7,6 +7,8 @@ import axios, { type AxiosAdapter, AxiosError } from "axios";
 import { CookieJar } from "tough-cookie";
 import { config } from "../config";
 import { StateManager } from "../core/state";
+import { apiRequestsTotal } from "../metrics/registry";
+import { mutateWatchLater } from "../services/minute/watchLaterApi";
 import { logger } from "../utils/logger";
 import {
   createAccountToViewClient,
@@ -371,6 +373,86 @@ test("a retry that succeeds within the limit resolves the call", async () => {
   } finally {
     config.application.apiRetryTimes = originalRetries;
     config.application.apiWaitTime = originalWait;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("gone content and caller-handled answers are not counted as failures", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-api-counts-"));
+  const state = new StateManager(join(directory, "state.json"));
+  state.updateTicket("test-ticket", Math.floor(Date.now() / 1000) + 7200);
+  const cookieJar = new CookieJar();
+  await cookieJar.setCookie(
+    "bili_jct=csrf; Domain=bilibili.com",
+    "https://www.bilibili.com/",
+  );
+  const client = createAccountToViewClient(
+    cookieJar,
+    join(directory, "cookies.txt"),
+    state,
+    "count-account",
+  );
+  const answer = (status: number, data: unknown): AxiosAdapter => {
+    return async (request) => {
+      const response = {
+        config: request,
+        data,
+        headers: {},
+        status,
+        statusText: "",
+      };
+      if (status === 200) return response;
+      throw new AxiosError("failed", "ERR", request, {}, response);
+    };
+  };
+  // Routes of this client are relative: /add, /del, /gone, /refused.
+  const results = async () =>
+    (await apiRequestsTotal.get()).values.map(({ labels, value }) => [
+      (labels as { route: string }).route,
+      (labels as { result: string }).result,
+      value,
+    ]);
+  const errorLog = t.mock.method(logger, "error", () => {});
+  t.mock.method(logger, "debug", () => {});
+  const account = { uid: "1", cookieJar, toViewClient: client };
+  try {
+    apiRequestsTotal.reset();
+    for (const code of [90003, 90001]) {
+      client.defaults.adapter = answer(200, { code });
+      assert.equal(await mutateWatchLater(account, 1n, "add"), code);
+    }
+    for (const status of [200, 500]) {
+      await assert.rejects(
+        client.get("/gone", {
+          adapter: answer(status, {
+            code: 500,
+            message: "MISS_MEDIALIST_DATA: rid = 1",
+          }),
+        }),
+      );
+    }
+    assert.deepEqual(await results(), [
+      ["/add", "success", 2],
+      ["/gone", "success", 2],
+    ]);
+    assert.equal(errorLog.mock.callCount(), 0);
+
+    apiRequestsTotal.reset();
+    // A caller that handles a risk-control refusal still did not get its data.
+    await assert.rejects(
+      client.get("/refused", {
+        adapter: answer(200, { code: -352 }),
+        rawApiErrors: true,
+        metadata: { expectedApiCodes: [-352] },
+      } as never),
+    );
+    client.defaults.adapter = answer(200, { code: -702 });
+    await mutateWatchLater(account, 1n, "delete");
+    assert.deepEqual(await results(), [
+      ["/refused", "error", 1],
+      ["/del", "error", 1],
+    ]);
+  } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });

@@ -25,6 +25,12 @@ Upgrade notes:
 
 Changes:
 
+- Answers that say content is gone or that the caller handles no longer count as
+  failed requests in `api_requests_total` or the endpoint error-rate alert: a
+  deleted video (`90003`) or a full list (`90001`) on a Watch Later change, deleted
+  content behind a dynamic (`MISS_*_DATA`) and the end of the dynamic feed
+  (`4101133`). The Watch Later codes are no longer logged as `API Error`. Login,
+  risk-control, rate-limit, network and unknown errors still count.
 - Marks a video deleted on a 404 only when its page list is gone too. Logged-out
   lookups also answer 404 for some videos that exist; those are no longer locked
   out of sampling, and `/repair` or the daily recheck removes their mark. The
