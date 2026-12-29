@@ -196,10 +196,12 @@ Supported JSON fields are:
 - `filter`: structured selection over stored `processed_videos`.
 - `fixAids`: repair aid/bvid mismatches before processing videos.
 
-A refetch that finds a video public and passing the rules clears its deleted
-mark and lets it be sampled again. While minute sampling is enabled, the service
-does this by itself at 04:00 UTC for up to 200 videos marked deleted whose daily
-view count still rose, starting with those checked longest ago.
+A video is marked deleted on a 404 only when its page list is gone too, because
+logged-out lookups also answer 404 for some videos that exist. A refetch that
+finds a marked video existing clears the mark, and one that passes the rules is
+sampled again; for a hidden video the rules read the stored text. While minute
+sampling is enabled, the service does this by itself at 04:00 UTC for the videos
+marked deleted whose daily view count still rose.
 
 Filter example:
 

@@ -876,34 +876,102 @@ export async function getUnexportedVideos(
 
 /**
  * Videos marked deleted whose view count still rose in the daily row of `date`
- * or of the day before. Marking a video again moves it to the end, so a limit
- * reaches all of them over several days. Marking also locks sampling
- * (`priority = -1`), which spares most lookups in `processed_videos`. The query
- * is canceled after 60 s.
+ * or of the day before. Marking also locks sampling (`priority = -1`), which
+ * spares most lookups in `processed_videos`.
  */
 export async function getMarkedVideosWithDailyGain(
-  pool: Pick<Pool, "connect">,
+  pool: Pick<Pool, "query">,
   date: string,
-  limit: number,
 ): Promise<string[]> {
+  const { rows } = await pool.query(
+    `SELECT video.bvid
+     FROM video_collection_state AS state
+     JOIN processed_videos AS video ON video.aid = state.aid
+     WHERE video.is_deleted
+       AND state.priority = -1
+       AND state.latest_daily_delta > 0
+       AND state.last_daily_record_date >= $1::date - 1
+     ORDER BY video.aid`,
+    [date],
+  );
+  return rows.map((row) => row.bvid as string);
+}
+
+/**
+ * The stored text of a video marked deleted, or `null` when it is not marked. A
+ * row that was never fetched has no text of its own; the text is then the one in
+ * `video_static`.
+ */
+export async function getMarkedVideo(
+  pool: Pick<Pool, "query">,
+  identity: VideoIdentity,
+): Promise<VideoData | null> {
+  const { rows } = await pool.query(
+    `SELECT video.aid, video.bvid,
+            COALESCE(video.title, exported.title) AS title,
+            COALESCE(video.description, exported.description) AS description,
+            COALESCE(video.tag, exported.tag) AS tag,
+            COALESCE(video.type_id, exported.type_id) AS type_id,
+            COALESCE(video.user_id, exported.user_id) AS user_id,
+            video.tid_v2, video.copyright, video.pubdate, video.ctime
+     FROM processed_videos AS video
+     LEFT JOIN video_static AS exported ON exported.aid = video.aid
+     WHERE video.is_deleted
+       AND video.${identity.type} = $1`,
+    [identity.type === "aid" ? identity.aid.toString() : identity.bvid],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    aid: BigInt(row.aid),
+    bvid: row.bvid,
+    title: row.title ?? "",
+    description: row.description ?? "",
+    tag: row.tag ?? "",
+    pic: "",
+    type_id: row.type_id ?? 0,
+    tid_v2: row.tid_v2 ?? undefined,
+    copyright: row.copyright ?? undefined,
+    user_id: BigInt(row.user_id ?? 0),
+    pubdate: Number(row.pubdate ?? 0),
+    ctime: row.ctime === null ? undefined : Number(row.ctime),
+  };
+}
+
+/**
+ * Lift the deleted mark of a video that exists but could not be refetched. When
+ * it passes the rules it is released, and one with a sufficient daily gain gets
+ * a due time at once.
+ */
+export async function unmarkVideo(
+  pool: Pool,
+  video: VideoData,
+  passes: boolean,
+  now = new Date(),
+): Promise<void> {
+  const aid = video.aid.toString();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("SET LOCAL statement_timeout = '60s'");
-    const { rows } = await client.query(
-      `SELECT video.bvid
-       FROM video_collection_state AS state
-       JOIN processed_videos AS video ON video.aid = state.aid
-       WHERE video.is_deleted
-         AND state.priority = -1
-         AND state.latest_daily_delta > 0
-         AND state.last_daily_record_date >= $1::date - 1
-       ORDER BY video.updated_at, video.aid
-       LIMIT $2::integer`,
-      [date, limit],
+    await releaseNewlyPassedVideos(client, [
+      { aid, is_filtered: passes, is_deleted: false },
+    ]);
+    // The processed_videos trigger re-evaluates the collection state.
+    await client.query(
+      `UPDATE processed_videos
+       SET is_deleted = false,
+           is_filtered = $2,
+           updated_at = NOW()
+       WHERE aid = $1`,
+      [aid, passes],
     );
+    if (passes) {
+      await client.query(
+        "SELECT fn_refresh_video_collection_state_from_daily($1::bigint[], $2::timestamptz)",
+        [[aid], now],
+      );
+    }
     await client.query("COMMIT");
-    return rows.map((row) => row.bvid as string);
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

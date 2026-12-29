@@ -7,7 +7,7 @@ import {
   missingResourceReason,
   type RequestConfig,
 } from "../api/client";
-import { fetchVideoFullDetail } from "../api/video";
+import { fetchVideoFullDetail, videoExists } from "../api/video";
 import { config } from "../config";
 import type { VideoIdentity } from "../database";
 import { Database } from "../database";
@@ -705,10 +705,7 @@ export class DetailsService {
     error: unknown,
   ): Promise<{ video: null; relatedVideos: [] }> {
     if (error instanceof Error && error.message.startsWith("VIDEO_DELETED:")) {
-      logger.debug(
-        `Video ${this.videoIdentityLabel(identity)} has been deleted, marking as processed`,
-      );
-      await this.db.markVideoDeleted(identity);
+      await this.handleNotFound(identity);
       return { video: null, relatedVideos: [] };
     }
 
@@ -730,6 +727,43 @@ export class DetailsService {
     }
 
     throw error;
+  }
+
+  /**
+   * A 404 also answers videos hidden from logged-out viewers, so the video is
+   * marked deleted only when its page list is gone too. One that exists loses
+   * an earlier mark.
+   */
+  private async handleNotFound(identity: VideoIdentity): Promise<void> {
+    const label = this.videoIdentityLabel(identity);
+    let exists: boolean | undefined;
+    const release = await this.rateLimiter.acquire();
+    try {
+      exists = await videoExists(
+        identity.type === "aid" ? { aid: label } : { bvid: label },
+      );
+    } finally {
+      release();
+    }
+
+    if (exists === undefined) {
+      logger.warn(
+        `Video ${label} answered 404 and its page list gave no answer; not marked`,
+      );
+      return;
+    }
+    if (!exists) {
+      logger.debug(`Video ${label} has been deleted, marking as processed`);
+      await this.db.markVideoDeleted(identity);
+      return;
+    }
+    const marked = await this.db.getMarkedVideo(identity);
+    if (!marked) return;
+    const passes = marked.title !== "" && (await filterVideo(marked)) !== null;
+    await this.db.unmarkVideo(marked, passes);
+    logger.info(
+      `Video ${label} exists but is hidden from logged-out viewers; removed its deleted mark (${passes ? "passes" : "rejected by"} the rules)`,
+    );
   }
 
   private toVideoIdentity(id: string | number): VideoIdentity {

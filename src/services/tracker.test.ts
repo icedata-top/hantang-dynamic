@@ -6,6 +6,7 @@ import test, { type TestContext } from "node:test";
 import axios, { AxiosError } from "axios";
 import {
   AccountAuthError,
+  playerClient,
   webInterfaceClient,
   webInterfaceDirectClient,
 } from "../api/client";
@@ -444,6 +445,7 @@ function databaseCheck(t: TestContext) {
   const posts: bigint[] = [];
   const videos: unknown[] = [];
   const database = Database.getInstance();
+  t.mock.method(playerClient, "get", async () => ({ data: { code: -404 } }));
   t.mock.method(database, "saveDynamic", async (data: DynamicData) => {
     if (fail.post) throw fail.post;
     posts.push(data.dynamicId);

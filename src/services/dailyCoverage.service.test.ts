@@ -57,8 +57,7 @@ beforeEach(async () => {
   mock.method(
     Database.getInstance(),
     "getMarkedVideosWithDailyGain",
-    async (date: string, limit: number) =>
-      getMarkedVideosWithDailyGain(tablesPool(), date, limit),
+    async (date: string) => getMarkedVideosWithDailyGain(tablesPool(), date),
   );
   Object.assign(config.notifications.telegram, {
     enabled: true,
@@ -106,15 +105,7 @@ function tablesPool(): Pool {
   const query = async (sql: string, values: (string | number)[]) => ({
     rows: (await tables.runAndReadAll(sql, values)).getRowObjectsJson(),
   });
-  return {
-    query,
-    // Transaction statements are PostgreSQL's; only the SELECT reaches DuckDB.
-    connect: async () => ({
-      query: async (sql: string, values: (string | number)[]) =>
-        sql.startsWith("SELECT") ? query(sql, values) : { rows: [] },
-      release: () => {},
-    }),
-  } as unknown as Pool;
+  return { query } as unknown as Pool;
 }
 
 /** Videos last refreshed from the row of `date`, known to video_static or not. */
@@ -230,51 +221,13 @@ test("the daily run refetches the marked videos that show a daily gain", async (
 
   assert.deepEqual(
     refetched.map(([bvid]) => bvid),
-    ["BV2", "BV1"],
+    ["BV1", "BV2"],
   );
   assert.deepEqual(refetched[0]?.[1], {
     processRelated: false,
     storeOwner: false,
     skipCacheCheck: true,
   });
-});
-
-test("a run takes the marked videos checked longest ago up to its limit", async () => {
-  await storeMarked(1);
-  await storeMarked(2, { daysAgo: 2 });
-  await storeMarked(3, { daysAgo: 1 });
-
-  assert.deepEqual(
-    await getMarkedVideosWithDailyGain(tablesPool(), "2026-12-27", 2),
-    ["BV2", "BV3"],
-  );
-});
-
-test("a timed out selection of marked videos is warned about in the log", async () => {
-  const logged: unknown[][] = [];
-  mock.method(logger, "warn", (...args: unknown[]) => {
-    logged.push(args);
-  });
-  const select = mock.method(
-    Database.getInstance(),
-    "getMarkedVideosWithDailyGain",
-    async () => {
-      throw Object.assign(
-        new Error("canceling statement due to statement timeout"),
-        { code: "57014" },
-      );
-    },
-  );
-
-  await advance(16 * HOUR);
-  await advance(DAY);
-
-  assert.equal(select.mock.callCount(), 2);
-  assert.equal(
-    logged.filter(([message]) => /timed out/.test(String(message))).length,
-    2,
-  );
-  assert.deepEqual(errors, []);
 });
 
 test("a stopped check does not run", async () => {

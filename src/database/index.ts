@@ -119,6 +119,7 @@ import {
   type BvidListQuery,
   getAllProcessedIds,
   getBvidList,
+  getMarkedVideo,
   getMarkedVideosWithDailyGain,
   getProcessedVideoAids,
   getProcessedVideoAidsMissingPidV2,
@@ -139,6 +140,7 @@ import {
   type ProcessedVideoMetadataSweep,
   type ProcessedVideoRecommendationRefresh,
   refreshProcessedVideosFromRecommendations,
+  unmarkVideo,
   updateProcessedVideoMetadata,
   type VideoDeletionNotes,
   type VideoIdentity,
@@ -356,11 +358,18 @@ export class Database {
     return markVideoDeleted(this.ensurePool(), identity, notes);
   }
 
-  public async getMarkedVideosWithDailyGain(
-    date: string,
-    limit: number,
-  ): Promise<string[]> {
-    return getMarkedVideosWithDailyGain(this.ensurePool(), date, limit);
+  public async getMarkedVideosWithDailyGain(date: string): Promise<string[]> {
+    return getMarkedVideosWithDailyGain(this.ensurePool(), date);
+  }
+
+  public async getMarkedVideo(
+    identity: VideoIdentity,
+  ): Promise<VideoData | null> {
+    return getMarkedVideo(this.ensurePool(), identity);
+  }
+
+  public async unmarkVideo(video: VideoData, passes: boolean): Promise<void> {
+    return unmarkVideo(this.ensurePool(), video, passes);
   }
 
   /**
