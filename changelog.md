@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Makes the Watch Later selection much lighter on the database: the newest videos
+  are read through the `(is_filtered, pubdate DESC)` index instead of sorting every
+  approved video. Videos without a publish date no longer fill that part of the pool.
 - Keeps sampling a new video after its first daily row: the daily refresh leaves
   priority and due time unchanged until it can compute a daily or weekly gain. The
   trial may last up to 55 hours, the new default of `bootstrap_ttl_hours`; raise it
