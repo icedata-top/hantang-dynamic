@@ -33,8 +33,7 @@ Changes:
   risk-control, rate-limit, network and unknown errors still count.
 - Marks a video deleted on a 404 only when its page list is gone too. Logged-out
   lookups also answer 404 for some videos that exist; those are no longer locked
-  out of sampling, and `/repair` or the daily recheck removes their mark. The
-  recheck now covers every marked video that still gains views, not up to 200.
+  out of sampling, and `/repair` or the daily recheck removes their mark.
 - Keeps a Watch Later video on the account that already lists it. Previously one new
   video could move most of the others between accounts, so with two or more accounts
   the lists never filled. A video that Bilibili reports as deleted (`90003`) is now
@@ -114,8 +113,8 @@ Changes:
   move `人声本家` from `content_blacklist` to this list.
 - Lifts the deleted mark when a refetch finds the video public and passing the
   rules, so it can be sampled again. While minute sampling is enabled, the service
-  also refetches up to 200 marked videos whose daily view count still rose, every
-  day at 04:00 UTC.
+  also refetches the marked videos whose daily view count still rose, every day at
+  04:00 UTC.
 - Adds `processing.filtering.trace_required_tid_v2` and
   `trace_required_type_ids` (environment variables `TRACE_REQUIRED_TID_V2_LIST`
   and `TRACE_REQUIRED_TYPE_ID_LIST`, both empty by default). In the listed zones,
