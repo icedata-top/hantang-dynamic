@@ -1158,7 +1158,7 @@ test("a video is not re-checked within ten minutes", async () => {
   assert.deepEqual(harness.detailLookups, [5n]);
 });
 
-test("a rate-limited add stops further additions for that account", async () => {
+test("a refused add stops further additions for that account", async () => {
   const harness = missingVideoHarness({
     missing: [
       { aid: 5n, absentFromToViewAccountId: 7n },
@@ -1168,12 +1168,19 @@ test("a rate-limited add stops further additions for that account", async () => 
     detail: async () => ({ data: {} }),
     addCode: -702,
   });
+  const healthy = Reflect.get(
+    harness.handler,
+    "healthyWatchLaterAccountIds",
+  ) as Set<bigint>;
+  healthy.add(7n);
 
   await harness.handler.processBatch([dueVideo(5n, [7n]), dueVideo(6n, [7n])]);
   await harness.handler.stop();
 
   assert.deepEqual(harness.additions, [{ uid: "7", aid: 5n, action: "add" }]);
   assert.deepEqual(harness.deleted, []);
+  // The list is still read for sampling.
+  assert.deepEqual([...healthy], [7n]);
 });
 
 test("videos that were sampled successfully are never checked", async () => {
