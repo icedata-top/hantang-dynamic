@@ -44,6 +44,8 @@ export interface RequestConfig extends InternalAxiosRequestConfig {
      * Business codes the caller already handles as normal control flow.
      * They are rejected like any other business error but logged at debug
      * level instead of dumping the request config and response as an error.
+     * They count as successful requests, except login and risk-control
+     * refusals, which stay failures.
      */
     expectedApiCodes?: readonly number[];
   };
@@ -62,6 +64,12 @@ enum ApiErrorCode {
 enum ApiErrorResponseCode {
   IpBanned = 416, // IP has been banned
 }
+
+const ACCOUNT_REFUSAL_CODES: readonly number[] = [
+  ApiErrorCode.NotLoggedIn,
+  ApiErrorCode.CookieExpired,
+  ApiErrorCode.RiskControlFailed,
+];
 
 /** Guard against requests that never receive a response (axios defaults to none). */
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -482,13 +490,7 @@ function createClient(
         // can skip it, but stay quiet in logs and notifications.
         const missing = missingResourceReason(response.data);
         if (missing) {
-          recordApiRequest(
-            baseURL,
-            response.config.url,
-            "error",
-            timeUsed,
-            `code=${response.data.code} ${missing}`,
-          );
+          recordApiRequest(baseURL, response.config.url, "success", timeUsed);
           logger.debug(
             `${baseURL}${response.config.url} reports missing content (${missing}); not retrying.`,
           );
@@ -498,19 +500,21 @@ function createClient(
         }
 
         const feedPage = requestConfig.metadata?.feedPage;
+        const expectedCode =
+          requestConfig.metadata?.expectedApiCodes?.includes(
+            response.data.code,
+          ) ?? false;
         recordApiRequest(
           baseURL,
           response.config.url,
-          "error",
+          expectedCode && !ACCOUNT_REFUSAL_CODES.includes(response.data.code)
+            ? "success"
+            : "error",
           timeUsed,
           `code=${response.data.code}` +
             (feedPage === undefined ? "" : ` page=${feedPage}`) +
             (response.data.message ? ` ${response.data.message}` : ""),
         );
-        const expectedCode =
-          requestConfig.metadata?.expectedApiCodes?.includes(
-            response.data.code,
-          ) ?? false;
         let message = "";
         if (expectedCode) {
           logger.debug(
@@ -680,10 +684,11 @@ function createClient(
         if (errorConfig?.transportRetryAttempt) return Promise.reject(error);
         return retryTransportFailure(client, error, baseURL, durationMs);
       }
+      // Deleted content can also be answered with HTTP 500.
       recordApiRequest(
         baseURL,
         errorConfig?.url,
-        "error",
+        missingResourceReason(error) ? "success" : "error",
         durationMs,
         status === undefined
           ? `${error.code ?? "network error"}: ${error.message}`

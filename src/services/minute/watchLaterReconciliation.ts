@@ -7,8 +7,10 @@ import { sleep } from "../../utils/datetime";
 import { logger } from "../../utils/logger";
 import { ToViewRateLimitError } from "./toview";
 import {
+  CAPACITY_BLOCKED_CODE,
   fetchWatchLaterSnapshot,
   mutateWatchLater,
+  VIDEO_DELETED_CODE,
   type WatchLaterAccountContext,
   WatchLaterMutationPrePostAbortError,
   type WatchLaterSnapshot,
@@ -17,8 +19,6 @@ import {
 export const WATCH_LATER_CAPACITY = 980;
 const MUTATION_DELAY_MS = 1_000;
 const CYCLE_DEADLINE_MS = 14 * 60_000;
-const CAPACITY_BLOCKED_CODE = 90001;
-const VIDEO_DELETED_CODE = 90003;
 type Delay = (milliseconds: number) => Promise<void>;
 
 export interface WatchLaterDatabase {
