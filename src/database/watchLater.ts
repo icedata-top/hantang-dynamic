@@ -62,20 +62,30 @@ export async function syncWatchLaterSnapshot(
     await client.query("BEGIN");
     await updateProcessedVideoMetadata(client, pidV2Metadata);
 
+    const params = [accountId.toString(), observedAids.map(String)];
+    // Only rows whose membership differs, locked in aid order like the minute
+    // sample write, so the two cannot deadlock.
+    const changed = await client.query<{ aid: string }>(
+      `SELECT aid
+       FROM video_collection_state
+       WHERE (aid = ANY($2::bigint[])
+              AND NOT ($1::bigint = ANY(watch_later_managed_account_ids)))
+          OR (aid <> ALL($2::bigint[])
+              AND $1::bigint = ANY(watch_later_managed_account_ids))
+       ORDER BY aid
+       FOR UPDATE`,
+      params,
+    );
     const membershipResult = await client.query(
       `UPDATE video_collection_state
        SET watch_later_managed_account_ids = CASE
              WHEN aid = ANY($2::bigint[])
-               AND NOT ($1::bigint = ANY(watch_later_managed_account_ids))
                THEN array_append(watch_later_managed_account_ids, $1::bigint)
-             WHEN aid <> ALL($2::bigint[])
-               THEN array_remove(watch_later_managed_account_ids, $1::bigint)
-             ELSE watch_later_managed_account_ids
+             ELSE array_remove(watch_later_managed_account_ids, $1::bigint)
            END,
            updated_at = now()
-       WHERE aid = ANY($2::bigint[])
-          OR $1::bigint = ANY(watch_later_managed_account_ids)`,
-      [accountId.toString(), observedAids.map((aid) => aid.toString())],
+       WHERE aid = ANY($3::bigint[])`,
+      [...params, changed.rows.map((row) => row.aid)],
     );
     await client.query("COMMIT");
     return membershipResult.rowCount ?? 0;
