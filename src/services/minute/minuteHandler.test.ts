@@ -183,6 +183,39 @@ test("watch-later cycles schedule fifteen minutes from the prior start", async (
   assert.ok(delay <= fifteenMinutes * 1.05);
 });
 
+test("deleted Watch Later videos are remembered from one cycle to the next", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const knownAtCycleStart: string[][] = [];
+  const controller = new AbortController();
+  const handler = new MinuteHandler({
+    database: database(() => {}),
+    loadAccounts: () => [],
+    async runWatchLaterManagement(_database, _accounts, _capacity, options) {
+      knownAtCycleStart.push([...(options?.deletedVideoAids ?? [])]);
+      options?.deletedVideoAids?.add("1");
+      if (knownAtCycleStart.length === 2) {
+        Reflect.set(handler, "isRunning", false);
+        controller.abort();
+      }
+      return [];
+    },
+  });
+  globalThis.setTimeout = ((callback: () => void) => {
+    queueMicrotask(callback);
+    return {} as NodeJS.Timeout;
+  }) as typeof setTimeout;
+  Reflect.set(handler, "isRunning", true);
+  try {
+    const run = Reflect.get(handler, "runWatchLaterController") as (
+      signal: AbortSignal,
+    ) => Promise<void>;
+    await run.call(handler, controller.signal);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+  }
+  assert.deepEqual(knownAtCycleStart, [[], ["1"]]);
+});
+
 test("startup sampling -702 waits for the next scheduled cycle before retry", async () => {
   const originalSetTimeout = globalThis.setTimeout;
   const controller = new AbortController();

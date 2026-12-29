@@ -118,6 +118,7 @@ export class MinuteHandler {
     bigint,
     { lastCycle: number; cooldownUntil: number | null }
   >();
+  private readonly deletedWatchLaterAids = new Set<string>();
 
   constructor(dependencies: MinuteHandlerDependencies = {}) {
     this.db = dependencies.database ?? Database.getInstance();
@@ -445,6 +446,7 @@ export class MinuteHandler {
               this.recordWatchLaterRateLimit(accountId),
             onAccountRecovered: (accountId) =>
               this.watchLaterRateLimits.delete(accountId),
+            deletedVideoAids: this.deletedWatchLaterAids,
           },
         );
       } catch (error) {

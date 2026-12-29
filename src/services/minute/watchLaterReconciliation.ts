@@ -4,6 +4,7 @@ import {
   watchLaterReconciliationsTotal,
 } from "../../metrics/registry";
 import { sleep } from "../../utils/datetime";
+import { logger } from "../../utils/logger";
 import { ToViewRateLimitError } from "./toview";
 import {
   fetchWatchLaterSnapshot,
@@ -17,6 +18,7 @@ export const WATCH_LATER_CAPACITY = 980;
 const MUTATION_DELAY_MS = 1_000;
 const CYCLE_DEADLINE_MS = 14 * 60_000;
 const CAPACITY_BLOCKED_CODE = 90001;
+const VIDEO_DELETED_CODE = 90003;
 type Delay = (milliseconds: number) => Promise<void>;
 
 export interface WatchLaterDatabase {
@@ -48,6 +50,11 @@ export interface WatchLaterManagementOptions {
   isAccountRateLimited?(accountId: bigint): boolean;
   onAccountRateLimited?(accountId: bigint): void;
   onAccountRecovered?(accountId: bigint): void;
+  /**
+   * Pool videos Bilibili refused to add because they are deleted. Kept by the
+   * caller between cycles; a video that leaves the pool is dropped from it.
+   */
+  deletedVideoAids?: Set<string>;
 }
 
 function accountId(account: { uid: string }): bigint | null {
@@ -73,6 +80,7 @@ async function reconcileAccount(
   deadline: number,
   now: () => number,
   phase: "delete" | "add",
+  deletedVideoAids: Set<string>,
   shouldContinue?: () => boolean,
   isAccountRateLimited?: () => boolean,
   onAccountRateLimited?: () => void,
@@ -118,6 +126,13 @@ async function reconcileAccount(
       onAccountRateLimited?.();
       return "rate_limited";
     }
+    if (action === "add" && code === VIDEO_DELETED_CODE) {
+      deletedVideoAids.add(aid.toString());
+      logger.warn(
+        `Video av${aid} is deleted on Bilibili (code ${code}); not added to Watch Later`,
+      );
+      return undefined;
+    }
     const reason =
       code === CAPACITY_BLOCKED_CODE ? "capacity_blocked" : "ambiguous";
     return reason;
@@ -130,23 +145,40 @@ async function reconcileAccount(
   return { reason: "completed", added, deleted };
 }
 
-export function partitionDesiredWatchLaterAids(
-  desiredAids: bigint[],
-  accountCount: number,
-  capacity = WATCH_LATER_CAPACITY,
+/**
+ * Gives each pool video to one account. A video stays on an account that
+ * already lists it; new videos, and those above an account's capacity, go in
+ * pool order to the account with the most free places. Videos in
+ * `deletedVideoAids` are not given out again.
+ */
+export function assignDesiredWatchLaterAids(
+  desiredAids: readonly bigint[],
+  lists: ReadonlyArray<ReadonlySet<string>>,
+  capacity: number,
+  deletedVideoAids: ReadonlySet<string>,
 ): bigint[][] {
-  const assignments = Array.from(
-    { length: Math.max(0, accountCount) },
-    () => [] as bigint[],
-  );
-  const seen = new Set<string>();
-  for (const aid of desiredAids) {
-    if (seen.has(aid.toString()) || seen.size >= accountCount * capacity)
-      continue;
-    seen.add(aid.toString());
-    assignments[(seen.size - 1) % accountCount]?.push(aid);
+  const accounts = lists.map((list) => ({ list, assigned: [] as bigint[] }));
+  const unassigned = new Set(desiredAids);
+  const assign = (aid: bigint, candidates: typeof accounts): void => {
+    let target: bigint[] | undefined;
+    for (const { assigned } of candidates) {
+      if (assigned.length >= capacity) continue;
+      if (!target || assigned.length < target.length) target = assigned;
+    }
+    if (!target) return;
+    target.push(aid);
+    unassigned.delete(aid);
+  };
+  for (const aid of unassigned) {
+    assign(
+      aid,
+      accounts.filter(({ list }) => list.has(aid.toString())),
+    );
   }
-  return assignments;
+  for (const aid of unassigned) {
+    if (!deletedVideoAids.has(aid.toString())) assign(aid, accounts);
+  }
+  return accounts.map(({ assigned }) => assigned);
 }
 
 export async function runAutomaticWatchLaterManagement(
@@ -269,10 +301,16 @@ export async function runAutomaticWatchLaterManagement(
       cycleOutcome = afterSelection;
       return [];
     }
-    const assignments = partitionDesiredWatchLaterAids(
+    const deletedVideoAids = options.deletedVideoAids ?? new Set<string>();
+    const pool = new Set(desiredAids.map(String));
+    for (const aid of deletedVideoAids) {
+      if (!pool.has(aid)) deletedVideoAids.delete(aid);
+    }
+    const assignments = assignDesiredWatchLaterAids(
       desiredAids,
-      availableHealthy.length,
+      availableHealthy.map(({ snapshot }) => snapshot.aids),
       capacity,
+      deletedVideoAids,
     );
     const delay = options.delay ?? sleep;
     const pace = createPacer(delay);
@@ -293,6 +331,7 @@ export async function runAutomaticWatchLaterManagement(
           deadline,
           now,
           phase,
+          deletedVideoAids,
           options.shouldContinue,
           () => options.isAccountRateLimited?.(item.accountId) ?? false,
           () => options.onAccountRateLimited?.(item.accountId),
