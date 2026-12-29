@@ -9,6 +9,7 @@ import { logger } from "../utils/logger";
 import {
   isAccountAuthError,
   isTransportFailureError,
+  playerClient,
   type RequestConfig,
   webInterfaceClient,
   webInterfaceDirectClient,
@@ -157,6 +158,31 @@ export const fetchVideoFullDetail = async (
     }
     throw new Error(`API Error: Fetch video full detail failed (${fullUrl})`);
   }
+};
+
+/**
+ * Whether a video that the detail lookups answered with 404 still exists. They
+ * give a logged-out viewer 404 for some videos that do, whose page list is still
+ * served. Resolves `undefined` when the page list gives no answer.
+ */
+export const videoExists = async (params: {
+  aid?: string;
+  bvid?: string;
+}): Promise<boolean | undefined> => {
+  try {
+    const { data } = await playerClient.get<{ code: number }>("/pagelist", {
+      params,
+      ...({ metadata: { silent: true } } as RequestConfig),
+    });
+    if (data.code === 0) return true;
+    if (data.code === 404 || data.code === -404) return false;
+  } catch (error) {
+    logger.warn(
+      `Page list lookup failed for ${params.bvid ?? params.aid}:`,
+      error instanceof Error ? error.message : error,
+    );
+  }
+  return undefined;
 };
 
 export const fetchVideoFullDetailBatch = async (

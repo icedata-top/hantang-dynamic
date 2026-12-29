@@ -880,6 +880,14 @@ export const webInterfaceDirectClient = createClient(
   "https://api.bilibili.com/x/web-interface",
 );
 
+/** Anonymous player lookups, through the proxy when one is configured. */
+export const playerClient = createClient(
+  config.bilibili.apiProxyUrl
+    ? `${config.bilibili.apiProxyUrl}/x/player`
+    : "https://api.bilibili.com/x/player",
+  true,
+);
+
 export const playerDirectClient = createClient(
   "https://api.bilibili.com/x/player",
 );

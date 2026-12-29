@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Marks a video deleted on a 404 only when its page list is gone too. Logged-out
+  lookups also answer 404 for some videos that exist; those are no longer locked
+  out of sampling, and `/repair` or the daily recheck removes their mark. The
+  recheck now covers every marked video that still gains views, not up to 200.
 - Keeps a Watch Later video on the account that already lists it. Previously one new
   video could move most of the others between accounts, so with two or more accounts
   the lists never filled. A video that Bilibili reports as deleted (`90003`) is now

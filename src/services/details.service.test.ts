@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import axios, { type AxiosAdapter, AxiosError } from "axios";
 import type { Pool } from "pg";
-import { webInterfaceClient, webInterfaceDirectClient } from "../api/client";
+import {
+  playerClient,
+  webInterfaceClient,
+  webInterfaceDirectClient,
+} from "../api/client";
 import { config } from "../config";
 import { Database } from "../database";
 import { markVideoProcessedWithCollectionState } from "../database/videos";
@@ -186,7 +190,8 @@ test("new related videos persist pid_v2 supplied by the parent response", async 
   }
 });
 
-test("authoritative detail results carry BVID and AID identities to terminal persistence", async () => {
+test("authoritative detail results carry BVID and AID identities to terminal persistence", async (t) => {
+  t.mock.method(playerClient, "get", async () => ({ data: { code: -404 } }));
   const database = Database.getInstance();
   const originalMarkVideoDeleted = database.markVideoDeleted;
   const identities: unknown[] = [];
@@ -225,6 +230,88 @@ test("authoritative detail results carry BVID and AID identities to terminal per
     ]);
   } finally {
     database.markVideoDeleted = originalMarkVideoDeleted;
+  }
+});
+
+/** A 404 from the detail lookup, with the page list answering `pageList`. */
+function notFound(
+  t: TestContext,
+  pageList: () => number,
+  marked: VideoData | null = null,
+) {
+  const database = Database.getInstance();
+  const lookups: unknown[] = [];
+  const deleted: unknown[] = [];
+  const unmarked: unknown[] = [];
+  t.mock.method(
+    playerClient,
+    "get",
+    async (url: string, options: { params: unknown }) => {
+      lookups.push([url, options.params]);
+      return { data: { code: pageList() } };
+    },
+  );
+  t.mock.method(database, "markVideoDeleted", async (identity: unknown) => {
+    deleted.push(identity);
+  });
+  t.mock.method(database, "getMarkedVideo", async () => marked);
+  t.mock.method(
+    database,
+    "unmarkVideo",
+    async (stored: VideoData, passes: boolean) => {
+      unmarked.push([stored.aid, passes]);
+    },
+  );
+  return {
+    lookups,
+    deleted,
+    unmarked,
+    run: () => new DetailsService().processVideoApiCode("BV1x", -404, "404"),
+  };
+}
+
+test("a 404 marks a video deleted only when its page list is gone too", async (t) => {
+  const gone = notFound(t, () => -404);
+  await gone.run();
+  assert.deepEqual(gone.lookups, [["/pagelist", { bvid: "BV1x" }]]);
+  assert.deepEqual(gone.deleted, [{ type: "bvid", bvid: "BV1x" }]);
+});
+
+test("a 404 marks nothing when the page list gives no answer", async (t) => {
+  for (const answer of [
+    () => -412,
+    () => {
+      throw new Error("timeout");
+    },
+  ]) {
+    const unsure = notFound(t, answer, video);
+    await unsure.run();
+    assert.deepEqual(unsure.deleted, []);
+    assert.deepEqual(unsure.unmarked, []);
+    t.mock.restoreAll();
+  }
+});
+
+test("a marked video that exists is unmarked and judged on its stored text", async (t) => {
+  const { traceRequiredTidV2 } = config.processing.filtering;
+  const blacklist = config.processing.filtering.contentBlacklist;
+  t.after(() => {
+    config.processing.filtering.contentBlacklist = blacklist;
+  });
+  config.processing.filtering.contentBlacklist = ["forbidden"];
+  assert.ok(!traceRequiredTidV2.includes(video.tid_v2 ?? 0));
+  const cases = [
+    { stored: video, unmarked: [[42n, true]] },
+    { stored: { ...video, title: "forbidden" }, unmarked: [[42n, false]] },
+    { stored: { ...video, title: "" }, unmarked: [[42n, false]] },
+    { stored: null, unmarked: [] },
+  ];
+  for (const { stored, unmarked } of cases) {
+    const hidden = notFound(t, () => 0, stored);
+    await hidden.run();
+    assert.deepEqual(hidden.unmarked, unmarked);
+    assert.deepEqual(hidden.deleted, []);
+    t.mock.restoreAll();
   }
 });
 

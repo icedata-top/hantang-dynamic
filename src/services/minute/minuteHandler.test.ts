@@ -996,6 +996,9 @@ function missingVideoHarness(options: {
   detail: (aid: bigint) => Promise<unknown | null>;
   accounts?: AccountContext[];
   addCode?: number;
+  /** The second lookup's answer for a video whose detail lookup gives 404. */
+  exists?: boolean;
+  noAnswer?: boolean;
 }): MissingVideoHarness {
   const deleted: MissingVideoHarness["deleted"] = [];
   const advanced: bigint[] = [];
@@ -1018,6 +1021,9 @@ function missingVideoHarness(options: {
     async fetchVideoDetail(aid) {
       detailLookups.push(aid);
       return options.detail(aid);
+    },
+    async videoExists() {
+      return options.noAnswer ? undefined : (options.exists ?? false);
     },
     async mutateWatchLater(account, aid, action) {
       additions.push({ uid: account.uid, aid, action });
@@ -1045,6 +1051,30 @@ test("a video Bilibili reports deleted is marked deleted instead of resampled", 
   ]);
   assert.deepEqual(harness.additions, []);
   assert.deepEqual(harness.advanced, [5n]);
+});
+
+test("a video that answers 404 but exists is not marked deleted", async () => {
+  const hidden = missingVideoHarness({
+    missing: [{ aid: 5n, absentFromToViewAccountId: 7n }],
+    accounts: [watchLaterAccount("7")],
+    detail: async () => null,
+    exists: true,
+  });
+  await hidden.handler.processBatch([dueVideo(5n, [7n])]);
+  await hidden.handler.stop();
+  assert.deepEqual(hidden.deleted, []);
+  assert.deepEqual(hidden.additions, [{ uid: "7", aid: 5n, action: "add" }]);
+
+  const unsure = missingVideoHarness({
+    missing: [{ aid: 5n, absentFromToViewAccountId: 7n }],
+    accounts: [watchLaterAccount("7")],
+    detail: async () => null,
+    noAnswer: true,
+  });
+  await unsure.handler.processBatch([dueVideo(5n, [7n])]);
+  await unsure.handler.stop();
+  assert.deepEqual(unsure.deleted, []);
+  assert.deepEqual(unsure.additions, []);
 });
 
 test("an unavailable video is marked deleted with its API code", async () => {

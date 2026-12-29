@@ -1,4 +1,4 @@
-import { fetchVideoFullDetail } from "../../api/video";
+import { fetchVideoFullDetail, videoExists } from "../../api/video";
 import { config } from "../../config";
 import { loadAccounts } from "../../core/account";
 import { Database } from "../../database";
@@ -71,6 +71,8 @@ export interface MinuteHandlerDependencies {
   >;
   /** Resolves `null` when Bilibili answers 404 for the video. */
   fetchVideoDetail?: (aid: bigint) => Promise<unknown | null>;
+  /** Second lookup of a video answered with 404. */
+  videoExists?: (aid: bigint) => Promise<boolean | undefined>;
   mutateWatchLater?: typeof mutateWatchLater;
 }
 
@@ -94,6 +96,7 @@ export class MinuteHandler {
   private readonly sampleVideoStats: typeof batchSampleVideoStats;
   private readonly runWatchLaterManagement: typeof runAutomaticWatchLaterManagement;
   private readonly fetchVideoDetail: (aid: bigint) => Promise<unknown | null>;
+  private readonly videoExists: (aid: bigint) => Promise<boolean | undefined>;
   private readonly mutateWatchLater: typeof mutateWatchLater;
   private readonly recommendationRefreshService: Pick<
     RecommendationRefreshService,
@@ -134,6 +137,16 @@ export class MinuteHandler {
         const release = await sharedRecommendationApiRateLimiter.acquire();
         try {
           return await fetchVideoFullDetail({ aid: Number(aid) });
+        } finally {
+          release();
+        }
+      });
+    this.videoExists =
+      dependencies.videoExists ??
+      (async (aid) => {
+        const release = await sharedRecommendationApiRateLimiter.acquire();
+        try {
+          return await videoExists({ aid: aid.toString() });
         } finally {
           release();
         }
@@ -279,6 +292,7 @@ export class MinuteHandler {
         try {
           await resolveMissingVideo(item, {
             fetchDetail: (aid) => this.fetchVideoDetail(aid),
+            exists: (aid) => this.videoExists(aid),
             markDeleted: (aid, notes) =>
               this.db.markVideoDeleted({ type: "aid", aid }, notes),
             restoreToWatchLater: (aid, accountId) =>

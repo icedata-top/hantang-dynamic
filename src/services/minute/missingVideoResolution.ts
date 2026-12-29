@@ -15,8 +15,13 @@ export type MissingVideoOutcome =
   | "check_failed";
 
 export interface MissingVideoResolutionDependencies {
-  /** Resolves `null` when Bilibili answers 404 (deleted). */
+  /** Resolves `null` when Bilibili answers 404. */
   fetchDetail(aid: bigint): Promise<unknown | null>;
+  /**
+   * Second lookup of a video answered with 404, which hidden videos get too;
+   * `undefined` when it gives no answer.
+   */
+  exists(aid: bigint): Promise<boolean | undefined>;
   markDeleted(aid: bigint, notes?: VideoDeletionNotes): Promise<unknown>;
   /** Re-adds the video to the account's Watch Later; true once accepted. */
   restoreToWatchLater(aid: bigint, accountId: bigint): Promise<boolean>;
@@ -64,9 +69,13 @@ export async function resolveMissingVideo(
   }
 
   if (detail === null) {
-    await dependencies.markDeleted(item.aid);
-    logger.info(`Video av${item.aid} no longer exists; marked deleted`);
-    return "deleted";
+    const exists = await dependencies.exists(item.aid);
+    if (exists === undefined) return "check_failed";
+    if (!exists) {
+      await dependencies.markDeleted(item.aid);
+      logger.info(`Video av${item.aid} no longer exists; marked deleted`);
+      return "deleted";
+    }
   }
 
   if (item.absentFromToViewAccountId === null) return "present";
