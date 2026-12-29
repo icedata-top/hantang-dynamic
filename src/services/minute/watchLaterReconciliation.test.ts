@@ -5,9 +5,10 @@ import {
   watchLaterEnabledAccounts,
   watchLaterReconciliationsTotal,
 } from "../../metrics/registry";
+import { logger } from "../../utils/logger";
 import type { WatchLaterAccountContext } from "./watchLaterApi";
 import {
-  partitionDesiredWatchLaterAids,
+  assignDesiredWatchLaterAids,
   runAutomaticWatchLaterManagement,
   type WatchLaterDatabase,
 } from "./watchLaterReconciliation";
@@ -105,7 +106,12 @@ test("assigns each desired AID once in deterministic capacity-bounded order", ()
     const desired = Array.from({ length: accountCount * 980 + 2 }, (_, i) =>
       BigInt(i + 1),
     );
-    const assignments = partitionDesiredWatchLaterAids(desired, accountCount);
+    const assignments = assignDesiredWatchLaterAids(
+      desired,
+      Array.from({ length: accountCount }, () => new Set<string>()),
+      980,
+      new Set(),
+    );
     assert.equal(assignments.flat().length, accountCount * 980);
     assert.equal(
       new Set(assignments.flat().map(String)).size,
@@ -562,4 +568,172 @@ test("counts one final reconciliation outcome per cycle", async () => {
     },
   );
   watchLaterReconciliationsTotal.reset();
+});
+
+function aidRange(first: number, count: number): number[] {
+  return Array.from({ length: count }, (_, index) => first + index);
+}
+
+/** Watch Later lists that keep their entries from one cycle to the next. */
+function simulatedAccounts(lists: Array<Set<number>>) {
+  let elapsed = 0;
+  let changes: string[] = [];
+  const unhealthy = new Set<number>();
+  const deletedVideos = new Set<number>();
+  const deletedVideoAids = new Set<string>();
+  const accounts = lists.map((list, index) => {
+    const context = account([], [], String(index + 7));
+    context.toViewClient.get = async () => ({
+      data: unhealthy.has(index)
+        ? { code: 0, data: { count: 1, list: [] } }
+        : snapshot([...list]),
+    });
+    context.toViewClient.post = async (url, body) => {
+      const aid = Number(body.get("aid"));
+      changes.push(`${index}${url}:${aid}`);
+      if (url === "/del") list.delete(aid);
+      else if (deletedVideos.has(aid)) return { data: { code: 90003 } };
+      else if (list.size >= 1_000) return { data: { code: 90001 } };
+      else list.add(aid);
+      return { data: { code: 0 } };
+    };
+    return context;
+  });
+  return {
+    unhealthy,
+    deletedVideos,
+    /** Runs one cycle and returns the list changes it requested. */
+    async cycle(pool: number[]): Promise<string[]> {
+      changes = [];
+      await runAutomaticWatchLaterManagement(
+        database({
+          async getDesiredWatchLaterSet(targetCount) {
+            return pool.slice(0, targetCount).map(BigInt);
+          },
+        }),
+        accounts,
+        undefined,
+        {
+          now: () => elapsed,
+          async delay(milliseconds) {
+            elapsed += milliseconds;
+          },
+          deletedVideoAids,
+        },
+      );
+      return changes;
+    },
+  };
+}
+
+function assertHoldsOnce(lists: Array<Set<number>>, pool: number[]): void {
+  const listed = lists.flatMap((list) => [...list]);
+  assert.deepEqual(
+    listed.sort((left, right) => left - right),
+    [...pool].sort((left, right) => left - right),
+  );
+}
+
+test("videos entering and leaving the pool do not move the others between accounts", async () => {
+  const pool = aidRange(1, 1_960);
+  const lists = [
+    new Set(pool.filter((_, index) => index % 2 === 0)),
+    new Set(pool.filter((_, index) => index % 2 === 1)),
+  ];
+  const simulation = simulatedAccounts(lists);
+  // Nine enter at the top; nine leave near the end, all from one account.
+  const leaving = new Set(aidRange(0, 9).map((index) => 1_901 + index * 2));
+  const nextPool = [
+    ...aidRange(5_001, 9),
+    ...pool.filter((aid) => !leaving.has(aid)),
+  ];
+
+  const changes = await simulation.cycle(nextPool);
+
+  assert.equal(changes.length, 18);
+  assertHoldsOnce(lists, nextPool);
+  assert.deepEqual(await simulation.cycle(nextPool), []);
+});
+
+test("uneven lists fill to the full target over several cycles and then stay quiet", async () => {
+  // Of the 533 listed videos, 65 are still in the pool.
+  const lists = [new Set(aidRange(1, 533)), new Set<number>()];
+  const pool = aidRange(469, 1_960);
+  const simulation = simulatedAccounts(lists);
+
+  const changesPerCycle: number[] = [];
+  for (let cycle = 0; cycle < 4; cycle += 1) {
+    changesPerCycle.push((await simulation.cycle(pool)).length);
+  }
+
+  // 468 deletions and 1,895 additions, at most one per second for 14 minutes.
+  assert.deepEqual(changesPerCycle, [840, 840, 683, 0]);
+  assertHoldsOnce(lists, pool);
+  assert.deepEqual(
+    lists.map((list) => list.size),
+    [980, 980],
+  );
+});
+
+test("an unhealthy account's videos move to the healthy one and are listed once after its return", async () => {
+  const pool = aidRange(1, 1_960);
+  const lists = [
+    new Set(pool.filter((_, index) => index % 2 === 0)),
+    new Set(pool.filter((_, index) => index % 2 === 1)),
+  ];
+  const simulation = simulatedAccounts(lists);
+
+  simulation.unhealthy.add(0);
+  for (let cycle = 0; cycle < 3; cycle += 1) await simulation.cycle(pool);
+  assertHoldsOnce([lists[1] ?? new Set()], pool.slice(0, 980));
+  assert.equal(lists[0]?.size, 980);
+
+  simulation.unhealthy.clear();
+  // The 490 videos now on both lists leave one of them, and 490 are added.
+  assert.equal((await simulation.cycle(pool)).length, 840);
+  assert.equal((await simulation.cycle(pool)).length, 140);
+  assertHoldsOnce(lists, pool);
+  assert.deepEqual(await simulation.cycle(pool), []);
+});
+
+test("pool videos above an account's limit move to an account with free places", async () => {
+  const pool = aidRange(1, 1_000);
+  const lists = [new Set(pool), new Set<number>()];
+  const simulation = simulatedAccounts(lists);
+
+  assert.equal((await simulation.cycle(pool)).length, 40);
+  assertHoldsOnce(lists, pool);
+  assert.deepEqual(
+    lists.map((list) => list.size),
+    [980, 20],
+  );
+  assert.deepEqual(await simulation.cycle(pool), []);
+});
+
+test("a deleted video is skipped, named in the log and not tried again while it stays in the pool", async (t) => {
+  const warn = t.mock.method(logger, "warn", () => {});
+  const lists = [new Set<number>(), new Set<number>()];
+  const simulation = simulatedAccounts(lists);
+  simulation.deletedVideos.add(1).add(2);
+  const pool = aidRange(1, 6);
+
+  watchLaterReconciliationsTotal.reset();
+  assert.equal((await simulation.cycle(pool)).length, 6);
+  assertHoldsOnce(lists, [3, 4, 5, 6]);
+  assert.equal(
+    await metricValue(watchLaterReconciliationsTotal, { outcome: "completed" }),
+    1,
+  );
+  watchLaterReconciliationsTotal.reset();
+  const messages = warn.mock.calls.map((call) => String(call.arguments[0]));
+  assert.equal(messages.length, 2);
+  assert.match(messages[0] ?? "", /av1\b/);
+  assert.match(messages[1] ?? "", /av2\b/);
+  assert.deepEqual(await simulation.cycle(pool), []);
+
+  // Public again: tried once more after it has left the pool and come back.
+  simulation.deletedVideos.clear();
+  assert.deepEqual(await simulation.cycle(aidRange(2, 5)), []);
+  assert.equal((await simulation.cycle(pool)).length, 1);
+  assertHoldsOnce(lists, [1, 3, 4, 5, 6]);
 });

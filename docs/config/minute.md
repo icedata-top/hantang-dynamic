@@ -66,15 +66,21 @@ healthy account set is published to minute sampling. A listed video's `tid_v2`
 is filled from the response only while the stored value is missing or 0; a
 stored non-zero `tid_v2` is kept.
 
-The client assigns at most 980 target videos to each healthy account, leaving
-20 Watch Later slots free. Reconciliation first deletes non-target items from
-all healthy accounts, then adds target items. Each item is mutated with its own
-POST, with at least one second between POST attempts across all accounts in the
-cycle. A deletion failure stops the cycle before further changes. During the
-add phase, a `90001` capacity response or an ambiguous request stops work for
-that account while later healthy accounts continue. A shutdown request or the
-cycle deadline stops the whole cycle. The next cycle starts approximately 15
-minutes after the previous cycle began and obtains new snapshots.
+The client assigns at most 980 target videos to each healthy account, leaving 20
+Watch Later slots free. A target video stays on the healthy account whose list
+already holds it; if several do, one keeps it. New target videos, and those
+above an account's 980, go to the account with the most free places.
+Reconciliation first deletes items not assigned to the account from all healthy
+accounts, then adds target items. Each item is mutated with its own POST, with
+at least one second between POST attempts across all accounts in the cycle. A
+deletion failure stops the cycle before further changes. During the add phase, a
+`90001` capacity response or an ambiguous request stops work for that account
+while later healthy accounts continue. A `90003` answer (video deleted) skips
+only that video: its AID is logged as a warning, and it is not tried again until
+it has left the target set and returned, or the application restarts. A shutdown
+request or the cycle deadline stops the whole cycle. The next cycle starts
+approximately 15 minutes after the previous cycle began and obtains new
+snapshots.
 
 Daily inserts also refresh state through the `video_daily` trigger. This updates
 priority and due time; it does not insert minute samples directly. While it

@@ -117,9 +117,10 @@ is one running application client for each database; that client may load
 multiple Bilibili accounts. Each healthy enabled account is assigned up to 980
 items, leaving 20 slots below Bilibili's 1,000-item limit. The global target
 gives 60% of those assignments to positive-priority videos, then gives the
-remaining 40% to the newest eligible processed videos. It is distributed
-deterministically across the healthy enabled accounts without assigning a
-video to more than one account.
+remaining 40% to the newest eligible processed videos. Each target video is
+assigned to one healthy enabled account: it stays on the account that already
+lists it, and a new one goes to the account with the most free places. A video
+moves only when its account is unhealthy, disabled or above 980 target videos.
 
 Enabled accounts are dedicated Watch Later lists. Reconciliation can delete
 non-target entries, including manually added entries, and add assigned target

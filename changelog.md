@@ -25,6 +25,11 @@ Upgrade notes:
 
 Changes:
 
+- Keeps a Watch Later video on the account that already lists it. Previously one new
+  video could move most of the others between accounts, so with two or more accounts
+  the lists never filled. A video that Bilibili reports as deleted (`90003`) is now
+  skipped and named in the log instead of stopping that account's additions for the
+  cycle.
 - Makes the Watch Later selection much lighter on the database: the newest videos
   are read through the `(is_filtered, pubdate DESC)` index instead of sorting every
   approved video. Videos without a publish date no longer fill that part of the pool.
