@@ -27,16 +27,15 @@ test("desired sets use deterministic 600/400 pools for one through three account
   }
 });
 
-test("complete snapshots synchronize one UID without creating remote-only state", async () => {
-  const queries: string[] = [];
-  const enrichmentValues: unknown[][] = [];
+async function synchronize(observed: bigint[], changed: string[]) {
+  const queries: Array<{ sql: string; values?: unknown[] }> = [];
   const client = {
     async query(sql: string, values?: unknown[]) {
-      queries.push(sql);
-      if (sql.includes("UPDATE processed_videos") && values) {
-        enrichmentValues.push(values);
-      }
-      return { rowCount: 1, rows: [] };
+      queries.push({ sql, values });
+      const rows = sql.includes("FOR UPDATE")
+        ? changed.map((aid) => ({ aid }))
+        : [];
+      return { rowCount: rows.length, rows };
     },
     release() {},
   };
@@ -47,66 +46,51 @@ test("complete snapshots synchronize one UID without creating remote-only state"
       },
     } as Pool,
     7n,
-    [1n],
+    observed,
     [{ aid: 1n, pidV2: 22 }],
     [{ aid: 1n, tidV2: 2022 }],
   );
-  assert.deepEqual(enrichmentValues, [[["1"], [22], [null], [2022]]]);
-  const enrichmentIndex = queries.findIndex((sql) =>
-    sql.includes("UPDATE processed_videos"),
+  return queries;
+}
+
+test("complete snapshots synchronize one UID without creating remote-only state", async () => {
+  const queries = await synchronize([1n], ["1"]);
+  const sql = queries.map((query) => query.sql);
+  const enrichmentIndex = sql.findIndex((text) =>
+    text.includes("UPDATE processed_videos"),
   );
-  const membership =
-    queries.find((sql) => sql.includes("UPDATE video_collection_state")) ?? "";
-  assert.equal(queries[0], "BEGIN");
+  const membershipIndex = sql.findIndex((text) =>
+    text.includes("UPDATE video_collection_state"),
+  );
+  assert.equal(sql[0], "BEGIN");
   assert.ok(enrichmentIndex > 0);
-  assert.ok(enrichmentIndex < queries.indexOf(membership));
-  assert.equal(queries[queries.length - 1], "COMMIT");
-  assert.match(membership, /aid = ANY\(\$2::bigint\[\]\)/);
-  assert.match(membership, /array_append/);
-  assert.match(membership, /array_remove/);
-  assert.match(
-    membership,
-    /AND NOT \(\$1::bigint = ANY\(watch_later_managed_account_ids\)\)/,
-  );
-  assert.doesNotMatch(membership, /INSERT/);
+  assert.deepEqual(queries[enrichmentIndex]?.values, [
+    ["1"],
+    [22],
+    [null],
+    [2022],
+  ]);
+  assert.ok(enrichmentIndex < membershipIndex);
+  assert.equal(sql[sql.length - 1], "COMMIT");
+  assert.doesNotMatch(sql.join("\n"), /INSERT/);
 });
 
-test("snapshot synchronization adds and removes only the observed account UID", async () => {
-  const queries: string[] = [];
-  const client = {
-    async query(sql: string) {
-      queries.push(sql);
-      return { rowCount: 1, rows: [] };
-    },
-    release() {},
-  };
-  await syncWatchLaterSnapshot(
-    {
-      async connect() {
-        return client;
-      },
-    } as Pool,
-    7n,
-    [1n, 2n],
-    [],
-    [],
+test("snapshot synchronization locks and rewrites only changed rows, in aid order", async () => {
+  const queries = await synchronize([1n, 2n], ["2", "9"]);
+  const lock = queries.find((query) => query.sql.includes("FOR UPDATE"));
+  const update = queries.find((query) =>
+    query.sql.includes("UPDATE video_collection_state"),
   );
-  const membership =
-    queries.find((sql) => sql.includes("UPDATE video_collection_state")) ?? "";
+  assert.ok(lock && update);
   assert.match(
-    membership,
-    /array_append\(watch_later_managed_account_ids, \$1::bigint\)/,
+    lock.sql,
+    /aid = ANY\(\$2::bigint\[\]\)\s+AND NOT \(\$1::bigint = ANY/,
   );
   assert.match(
-    membership,
-    /array_remove\(watch_later_managed_account_ids, \$1::bigint\)/,
+    lock.sql,
+    /aid <> ALL\(\$2::bigint\[\]\)\s+AND \$1::bigint = ANY/,
   );
-  assert.match(
-    membership,
-    /WHERE aid = ANY\(\$2::bigint\[\]\)\s+OR \$1::bigint = ANY/,
-  );
-  assert.doesNotMatch(
-    membership,
-    /array_remove\(watch_later_managed_account_ids, -1\)/,
-  );
+  assert.match(lock.sql, /ORDER BY aid\s+FOR UPDATE/);
+  assert.match(update.sql, /WHERE aid = ANY\(\$3::bigint\[\]\)/);
+  assert.deepEqual(update.values, ["7", ["1", "2"], ["2", "9"]]);
 });

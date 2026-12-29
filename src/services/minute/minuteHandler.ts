@@ -123,6 +123,7 @@ export class MinuteHandler {
     { lastCycle: number; cooldownUntil: number | null }
   >();
   private readonly deletedWatchLaterAids = new Set<string>();
+  private readonly refusedWatchLaterChangeIds = new Set<bigint>();
 
   constructor(dependencies: MinuteHandlerDependencies = {}) {
     this.db = dependencies.database ?? Database.getInstance();
@@ -324,7 +325,10 @@ export class MinuteHandler {
     aid: bigint,
     accountId: bigint,
   ): Promise<boolean> {
-    if (this.isWatchLaterAccountRateLimited(accountId)) return false;
+    const blocked = () =>
+      this.refusedWatchLaterChangeIds.has(accountId) ||
+      this.isWatchLaterAccountRateLimited(accountId);
+    if (blocked()) return false;
     const account = this.accounts().find(
       (candidate) =>
         candidate.enableWatchLater &&
@@ -337,14 +341,12 @@ export class MinuteHandler {
       const code = await this.mutateWatchLater(account, aid, "add", {
         beforePost: async () => {
           if (signal?.aborted) return "stopped";
-          if (this.isWatchLaterAccountRateLimited(accountId)) {
-            return "rate_limited";
-          }
+          if (blocked()) return "rate_limited";
           return undefined;
         },
       });
       if (code === 0) return true;
-      if (code === -702) this.recordWatchLaterRateLimit(accountId);
+      if (code === -702) this.refusedWatchLaterChangeIds.add(accountId);
       logger.warn(
         `Could not add av${aid} back to Watch Later account ${accountId} (code ${code})`,
       );
@@ -447,6 +449,7 @@ export class MinuteHandler {
     while (this.isRunning) {
       const startedAt = Date.now();
       this.setHealthyWatchLaterAccounts(new Set());
+      this.refusedWatchLaterChangeIds.clear();
       try {
         await this.runWatchLaterManagement(
           this.db,
@@ -463,6 +466,7 @@ export class MinuteHandler {
             onAccountRecovered: (accountId) =>
               this.watchLaterRateLimits.delete(accountId),
             deletedVideoAids: this.deletedWatchLaterAids,
+            refusedChangeAccountIds: this.refusedWatchLaterChangeIds,
           },
         );
       } catch (error) {

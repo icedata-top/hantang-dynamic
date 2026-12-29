@@ -376,31 +376,42 @@ test("add failures do not prevent later healthy accounts from reconciling", asyn
   );
 });
 
-test("mutation -702 cools that account and stops its remaining mutations", async () => {
+test("a refused change stops only that account's changes for the cycle", async (t) => {
+  const warn = t.mock.method(logger, "warn", () => {});
   const actions: string[] = [];
-  const cooled = new Set<bigint>();
+  const healthy: bigint[][] = [];
+  const readLimited: bigint[] = [];
+  const refused = new Set<bigint>();
   const result = await runAutomaticWatchLaterManagement(
     database({
       async getDesiredWatchLaterSet() {
-        return [1n, 2n, 3n];
+        return [1n, 2n, 3n, 4n];
       },
     }),
     [
-      account([snapshot([])], [-702], "7", actions),
-      account([snapshot([])], [], "8", actions),
+      account([snapshot([90, 91])], [-702], "7", actions),
+      account([snapshot([92])], [], "8", actions),
     ],
     undefined,
     {
       async delay() {},
-      isAccountRateLimited: (accountId) => cooled.has(accountId),
-      onAccountRateLimited: (accountId) => cooled.add(accountId),
+      onHealthyAccounts: (ids) => healthy.push([...ids]),
+      onAccountRateLimited: (accountId) => readLimited.push(accountId),
+      refusedChangeAccountIds: refused,
     },
   );
 
-  assert.deepEqual(actions, ["/add:1", "/add:2"]);
+  assert.deepEqual(actions, ["/del:90", "/del:92", "/add:2", "/add:4"]);
   assert.deepEqual(
     result.map(({ reason }) => reason),
-    ["completed", "completed", "rate_limited", "completed"],
+    ["rate_limited", "completed", "completed"],
+  );
+  assert.deepEqual([...refused], [7n]);
+  assert.deepEqual(readLimited, []);
+  assert.deepEqual(healthy, [[], [7n, 8n]]);
+  assert.match(
+    String(warn.mock.calls[0]?.arguments[0]),
+    /account 7: delete of av90 refused \(code -702\)/,
   );
 });
 
@@ -443,7 +454,7 @@ test("snapshot -702 reports the account and excludes it while rate-limited", asy
   assert.equal(requests, 2);
 });
 
-test("delete failure suppresses remaining deletes and all additions", async () => {
+test("a failed delete leaves the other account's deletes and additions", async () => {
   const actions: string[] = [];
   const result = await runAutomaticWatchLaterManagement(
     database({
@@ -459,10 +470,10 @@ test("delete failure suppresses remaining deletes and all additions", async () =
     { async delay() {} },
   );
 
-  assert.deepEqual(actions, ["/del:90"]);
+  assert.deepEqual(actions, ["/del:90", "/del:91", "/add:2"]);
   assert.deepEqual(
     result.map((entry) => entry.reason),
-    ["ambiguous"],
+    ["ambiguous", "completed", "completed"],
   );
 });
 

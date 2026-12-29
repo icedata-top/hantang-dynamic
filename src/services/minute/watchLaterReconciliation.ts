@@ -52,6 +52,11 @@ export interface WatchLaterManagementOptions {
   onAccountRateLimited?(accountId: bigint): void;
   onAccountRecovered?(accountId: bigint): void;
   /**
+   * Accounts Bilibili answered -702 to a list change in this cycle. Kept by the
+   * caller, which empties it before the next one. Their lists are still read.
+   */
+  refusedChangeAccountIds?: Set<bigint>;
+  /**
    * Pool videos Bilibili refused to add because they are deleted. Kept by the
    * caller between cycles; a video that leaves the pool is dropped from it.
    */
@@ -83,8 +88,8 @@ async function reconcileAccount(
   phase: "delete" | "add",
   deletedVideoAids: Set<string>,
   shouldContinue?: () => boolean,
-  isAccountRateLimited?: () => boolean,
-  onAccountRateLimited?: () => void,
+  isChangeBlocked?: () => boolean,
+  onChangeRefused?: () => void,
 ): Promise<WatchLaterReconciliationResult> {
   const desired = new Set(desiredAids.map(String));
   const deletes = [...snapshot.aids]
@@ -99,7 +104,7 @@ async function reconcileAccount(
   ): Promise<WatchLaterReconciliationResult["reason"] | undefined> => {
     if (now() >= deadline) return "deadline";
     if (shouldContinue && !shouldContinue()) return "stopped";
-    if (isAccountRateLimited?.()) return "rate_limited";
+    if (isChangeBlocked?.()) return "rate_limited";
     let code: number | undefined;
     try {
       await pace(async () => {
@@ -107,7 +112,7 @@ async function reconcileAccount(
           async beforePost() {
             if (now() >= deadline) return "deadline";
             if (shouldContinue && !shouldContinue()) return "stopped";
-            if (isAccountRateLimited?.()) return "rate_limited";
+            if (isChangeBlocked?.()) return "rate_limited";
             return undefined;
           },
         });
@@ -116,16 +121,15 @@ async function reconcileAccount(
       if (error instanceof WatchLaterMutationPrePostAbortError) {
         return error.reason;
       }
+      logger.warn(
+        `Watch Later account ${account.uid}: ${action} of av${aid} got no usable answer`,
+      );
       return "ambiguous";
     }
     if (code === 0) {
       if (action === "add") added += 1;
       else deleted += 1;
       return undefined;
-    }
-    if (code === -702) {
-      onAccountRateLimited?.();
-      return "rate_limited";
     }
     if (action === "add" && code === VIDEO_DELETED_CODE) {
       deletedVideoAids.add(aid.toString());
@@ -134,9 +138,14 @@ async function reconcileAccount(
       );
       return undefined;
     }
-    const reason =
-      code === CAPACITY_BLOCKED_CODE ? "capacity_blocked" : "ambiguous";
-    return reason;
+    logger.warn(
+      `Watch Later account ${account.uid}: ${action} of av${aid} refused (code ${code})`,
+    );
+    if (code === -702) {
+      onChangeRefused?.();
+      return "rate_limited";
+    }
+    return code === CAPACITY_BLOCKED_CODE ? "capacity_blocked" : "ambiguous";
   };
   const aids = phase === "delete" ? deletes : adds;
   for (const aid of aids) {
@@ -316,10 +325,14 @@ export async function runAutomaticWatchLaterManagement(
     );
     const delay = options.delay ?? sleep;
     const pace = createPacer(delay);
+    const refused = options.refusedChangeAccountIds ?? new Set<bigint>();
+    // A failed change ends this cycle's changes on that account only.
+    const failed = new Set<bigint>();
     const results: WatchLaterReconciliationResult[] = [];
     let hasAccountFailure = availableHealthy.length < enabled.length;
     for (const phase of ["delete", "add"] as const) {
       for (const [index, item] of availableHealthy.entries()) {
+        if (failed.has(item.accountId)) continue;
         const beforeAccountPhase = boundaryOutcome();
         if (beforeAccountPhase) {
           cycleOutcome = beforeAccountPhase;
@@ -335,25 +348,19 @@ export async function runAutomaticWatchLaterManagement(
           phase,
           deletedVideoAids,
           options.shouldContinue,
-          () => options.isAccountRateLimited?.(item.accountId) ?? false,
-          () => options.onAccountRateLimited?.(item.accountId),
+          () =>
+            refused.has(item.accountId) ||
+            (options.isAccountRateLimited?.(item.accountId) ?? false),
+          () => refused.add(item.accountId),
         );
         results.push(result);
         if (result.reason === "deadline" || result.reason === "stopped") {
           cycleOutcome = result.reason;
           return results;
         }
-        const canContinueAdding =
-          phase === "add" &&
-          (result.reason === "capacity_blocked" ||
-            result.reason === "rate_limited" ||
-            result.reason === "ambiguous");
         if (result.reason !== "completed") {
           hasAccountFailure = true;
-          if (!canContinueAdding) {
-            cycleOutcome = "partial";
-            return results;
-          }
+          failed.add(item.accountId);
         }
       }
     }
