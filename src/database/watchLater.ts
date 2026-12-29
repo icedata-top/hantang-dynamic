@@ -22,6 +22,7 @@ export async function getDesiredWatchLaterSet(
        INNER JOIN processed_videos AS video ON video.aid = state.aid
        WHERE state.priority >= 0
          AND video.is_filtered = TRUE
+         AND video.pubdate IS NOT NULL
          AND COALESCE(video.is_deleted, FALSE) = FALSE
          AND NOT (-1 = ANY(state.watch_later_managed_account_ids))
          AND NOT EXISTS (
@@ -29,7 +30,7 @@ export async function getDesiredWatchLaterSet(
            FROM priority_candidates
            WHERE priority_candidates.aid = state.aid
          )
-       ORDER BY video.pubdate DESC NULLS LAST, video.aid DESC
+       ORDER BY video.pubdate DESC, video.aid DESC
        LIMIT ($1 * 2 / 5)
      )
      SELECT aid, 0 AS section, priority AS priority_order,
