@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A refused Watch Later change, such as `-702` on a delete, now stops only further
+  changes to that account's list for the cycle, and the log names the account,
+  action and video. Previously a failed delete ended the whole cycle for every
+  account, and a `-702` change also stopped sampling from that account's list.
+- Fixes a deadlock between the Watch Later membership update and minute sample
+  writes that lost a batch of samples. The update now locks rows in AID order and
+  rewrites only those whose membership changed.
 - Answers that say content is gone or that the caller handles no longer count as
   failed requests in `api_requests_total` or the endpoint error-rate alert: a
   deleted video (`90003`) or a full list (`90001`) on a Watch Later change, deleted

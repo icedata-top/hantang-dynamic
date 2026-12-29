@@ -71,9 +71,9 @@ above an account's 980, go to the account with the most free places.
 Reconciliation first deletes items not assigned to the account from all healthy
 accounts, then adds target items. Each item is mutated with its own POST, with
 at least one second between POST attempts across all accounts in the cycle. A
-deletion failure stops the cycle before further changes. During the add phase, a
-`90001` capacity response or an ambiguous request stops work for that account
-while later healthy accounts continue. A `90003` answer (video deleted) skips
+refused or unanswered change stops further changes on that account for the
+cycle, while the other accounts continue; the log line names the account, the
+action and the AID. A `90003` answer to an add (video deleted) skips
 only that video: its AID is logged as a warning, and it is not tried again until
 it has left the target set and returned, or the application restarts. A shutdown
 request or the cycle deadline stops the whole cycle. The next cycle starts
@@ -99,12 +99,13 @@ seven-counter tuple or is sent once through the existing favorite-resource
 path in `batch_size` chunks. Watch Later assignment and reconciliation state
 do not remove AIDs from that fallback. If a healthy account's To View request
 fails during sampling, the account is removed from To View routing until the
-next snapshot-health scan; uncovered AIDs use the fallback. A To View or Watch
-Later mutation `-702` response removes that account from routing for the
-current reconciliation cycle. The next 15-minute cycle retries it. A repeated
-`-702` then starts a 30-minute cooldown that skips intervening cycles. A later
-successful snapshot-health scan clears the rate-limit state and restores the
-account. In the live
+next snapshot-health scan; uncovered AIDs use the fallback. A `-702` answer to
+a list read removes that account from routing for the current reconciliation
+cycle. The next 15-minute cycle retries it. A repeated `-702` then starts a
+30-minute cooldown that skips intervening cycles. A later successful
+snapshot-health scan clears the rate-limit state and restores the account. A
+`-702` answer to a list change only stops changes on that account until the next
+cycle; its list is still read and sampled. In the live
 favorite response, `cnt_info` supplies `collect`, `play`, `danmaku`, and
 `reply`; `play` is required for a usable sample. The AID and supplied counters
 may be JSON numbers or decimal strings and are normalized exactly. Optional
