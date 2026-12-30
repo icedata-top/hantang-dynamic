@@ -152,7 +152,13 @@ export async function mutateWatchLater(
           rawApiErrors: true,
           timeout: MINUTE_REQUEST_TIMEOUT_MS,
           metadata: {
-            expectedApiCodes: [CAPACITY_BLOCKED_CODE, VIDEO_DELETED_CODE],
+            // -702 on a delete is the used-up delete quota, which the caller
+            // waits out; it must not raise the endpoint error-rate alert.
+            expectedApiCodes: [
+              CAPACITY_BLOCKED_CODE,
+              VIDEO_DELETED_CODE,
+              ...(action === "delete" ? [-702] : []),
+            ],
           },
         },
       );

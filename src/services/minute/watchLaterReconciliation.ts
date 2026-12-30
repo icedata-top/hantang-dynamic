@@ -19,10 +19,18 @@ import {
 export const WATCH_LATER_CAPACITY = 980;
 const MUTATION_DELAY_MS = 1_000;
 const CYCLE_DEADLINE_MS = 14 * 60_000;
+/**
+ * Bilibili allows an account about 1,000 deletes in each of the two 12-hour
+ * windows that start at 00:00 and 12:00 UTC, and answers -702 after that.
+ */
+const DELETE_QUOTA_WINDOW_MS = 12 * 60 * 60_000;
 type Delay = (milliseconds: number) => Promise<void>;
 
 export interface WatchLaterDatabase {
-  getDesiredWatchLaterSet(targetCount: number): Promise<bigint[]>;
+  getDesiredWatchLaterSet(
+    targetCount: number,
+    listedAids: readonly bigint[],
+  ): Promise<bigint[]>;
   syncWatchLaterSnapshot(
     accountId: bigint,
     aids: bigint[],
@@ -38,6 +46,7 @@ export interface WatchLaterReconciliationResult {
     | "stopped"
     | "capacity_blocked"
     | "rate_limited"
+    | "delete_quota_used"
     | "ambiguous";
   added: number;
   deleted: number;
@@ -56,6 +65,11 @@ export interface WatchLaterManagementOptions {
    * caller, which empties it before the next one. Their lists are still read.
    */
   refusedChangeAccountIds?: Set<bigint>;
+  /**
+   * Accounts whose delete quota is used up, with the time (ms) it starts again.
+   * No delete is sent for them before that. Kept by the caller between cycles.
+   */
+  deleteBlockedUntil?: Map<bigint, number>;
   /**
    * Pool videos Bilibili refused to add because they are deleted. Kept by the
    * caller between cycles; a video that leaves the pool is dropped from it.
@@ -90,12 +104,20 @@ async function reconcileAccount(
   shouldContinue?: () => boolean,
   isChangeBlocked?: () => boolean,
   onChangeRefused?: () => void,
+  deleteBlockedUntil: Map<bigint, number> = new Map(),
+  capacity = WATCH_LATER_CAPACITY,
 ): Promise<WatchLaterReconciliationResult> {
+  const id = BigInt(account.uid);
   const desired = new Set(desiredAids.map(String));
-  const deletes = [...snapshot.aids]
-    .filter((aid) => !desired.has(aid))
-    .map(BigInt);
-  const adds = desiredAids.filter((aid) => !snapshot.aids.has(aid.toString()));
+  const deletes =
+    (deleteBlockedUntil.get(id) ?? 0) > now()
+      ? []
+      : [...snapshot.aids].filter((aid) => !desired.has(aid)).map(BigInt);
+  // Never above the places left in the list, which matters when videos that
+  // should leave it could not be deleted.
+  const adds = desiredAids
+    .filter((aid) => !snapshot.aids.has(aid.toString()))
+    .slice(0, Math.max(0, capacity - snapshot.aids.size));
   let added = 0;
   let deleted = 0;
   const mutate = async (
@@ -127,8 +149,12 @@ async function reconcileAccount(
       return "ambiguous";
     }
     if (code === 0) {
-      if (action === "add") added += 1;
-      else deleted += 1;
+      if (action === "add") {
+        added += 1;
+      } else {
+        deleted += 1;
+        snapshot.aids.delete(aid.toString());
+      }
       return undefined;
     }
     if (action === "add" && code === VIDEO_DELETED_CODE) {
@@ -138,9 +164,18 @@ async function reconcileAccount(
       );
       return undefined;
     }
-    logger.warn(
-      `Watch Later account ${account.uid}: ${action} of av${aid} refused (code ${code})`,
-    );
+    const refusal = `Watch Later account ${account.uid}: ${action} of av${aid} refused (code ${code})`;
+    if (action === "delete" && code === -702) {
+      const until =
+        (Math.floor(now() / DELETE_QUOTA_WINDOW_MS) + 1) *
+        DELETE_QUOTA_WINDOW_MS;
+      deleteBlockedUntil.set(id, until);
+      logger.warn(
+        `${refusal}; no more deletes until ${new Date(until).toISOString()}`,
+      );
+      return "delete_quota_used";
+    }
+    logger.warn(refusal);
     if (code === -702) {
       onChangeRefused?.();
       return "rate_limited";
@@ -159,21 +194,35 @@ async function reconcileAccount(
  * Gives each pool video to one account. A video stays on an account that
  * already lists it; new videos, and those above an account's capacity, go in
  * pool order to the account with the most free places. Videos in
- * `deletedVideoAids` are not given out again.
+ * `deletedVideoAids` are not given out again. `held` counts, for each list, the
+ * places taken by videos that cannot be deleted from it now.
  */
 export function assignDesiredWatchLaterAids(
   desiredAids: readonly bigint[],
   lists: ReadonlyArray<ReadonlySet<string>>,
   capacity: number,
   deletedVideoAids: ReadonlySet<string>,
+  held: readonly number[] = [],
 ): bigint[][] {
-  const accounts = lists.map((list) => ({ list, assigned: [] as bigint[] }));
+  const accounts = lists.map((list, index) => ({
+    list,
+    held: held[index] ?? 0,
+    assigned: [] as bigint[],
+  }));
   const unassigned = new Set(desiredAids);
-  const assign = (aid: bigint, candidates: typeof accounts): void => {
+  // A listed video takes no new place; a new one also needs room beside `held`.
+  const assign = (
+    aid: bigint,
+    candidates: typeof accounts,
+    isNew: boolean,
+  ): void => {
     let target: bigint[] | undefined;
-    for (const { assigned } of candidates) {
-      if (assigned.length >= capacity) continue;
-      if (!target || assigned.length < target.length) target = assigned;
+    let targetLoad = Number.POSITIVE_INFINITY;
+    for (const { assigned, held } of candidates) {
+      const load = assigned.length + (isNew ? held : 0);
+      if (load >= capacity || load >= targetLoad) continue;
+      target = assigned;
+      targetLoad = load;
     }
     if (!target) return;
     target.push(aid);
@@ -183,10 +232,11 @@ export function assignDesiredWatchLaterAids(
     assign(
       aid,
       accounts.filter(({ list }) => list.has(aid.toString())),
+      false,
     );
   }
   for (const aid of unassigned) {
-    if (!deletedVideoAids.has(aid.toString())) assign(aid, accounts);
+    if (!deletedVideoAids.has(aid.toString())) assign(aid, accounts, true);
   }
   return accounts.map(({ assigned }) => assigned);
 }
@@ -298,6 +348,9 @@ export async function runAutomaticWatchLaterManagement(
     try {
       desiredAids = await database.getDesiredWatchLaterSet(
         availableHealthy.length * capacity,
+        availableHealthy.flatMap(({ snapshot }) =>
+          [...snapshot.aids].map(BigInt),
+        ),
       );
     } catch (error) {
       const afterFailedSelection = boundaryOutcome();
@@ -317,11 +370,18 @@ export async function runAutomaticWatchLaterManagement(
     for (const aid of deletedVideoAids) {
       if (!pool.has(aid)) deletedVideoAids.delete(aid);
     }
+    const deleteBlockedUntil =
+      options.deleteBlockedUntil ?? new Map<bigint, number>();
     const assignments = assignDesiredWatchLaterAids(
       desiredAids,
       availableHealthy.map(({ snapshot }) => snapshot.aids),
       capacity,
       deletedVideoAids,
+      availableHealthy.map(({ accountId, snapshot }) =>
+        (deleteBlockedUntil.get(accountId) ?? 0) > now()
+          ? [...snapshot.aids].filter((aid) => !pool.has(aid)).length
+          : 0,
+      ),
     );
     const delay = options.delay ?? sleep;
     const pace = createPacer(delay);
@@ -352,6 +412,8 @@ export async function runAutomaticWatchLaterManagement(
             refused.has(item.accountId) ||
             (options.isAccountRateLimited?.(item.accountId) ?? false),
           () => refused.add(item.accountId),
+          deleteBlockedUntil,
+          capacity,
         );
         results.push(result);
         if (result.reason === "deadline" || result.reason === "stopped") {
@@ -360,7 +422,8 @@ export async function runAutomaticWatchLaterManagement(
         }
         if (result.reason !== "completed") {
           hasAccountFailure = true;
-          failed.add(item.accountId);
+          // A used-up delete quota does not stop the account's additions.
+          if (result.reason !== "delete_quota_used") failed.add(item.accountId);
         }
       }
     }

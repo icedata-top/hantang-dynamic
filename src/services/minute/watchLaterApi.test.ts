@@ -109,6 +109,28 @@ test("Watch Later mutation returns a structured raw API business code", async ()
   });
 });
 
+test("Watch Later mutation expects -702 from a delete, not from an add", async () => {
+  await withGlobalCsrfToken("global-token", async () => {
+    const context = account(null, []);
+    const expected = new Map<string, boolean>();
+    context.toViewClient.post = async (url, _body, request) => {
+      expected.set(url, request.metadata.expectedApiCodes.includes(-702));
+      return { data: { code: 0 } };
+    };
+
+    await mutateWatchLater(context, 1n, "delete");
+    await mutateWatchLater(context, 1n, "add");
+
+    assert.deepEqual(
+      [...expected],
+      [
+        ["/del", true],
+        ["/add", false],
+      ],
+    );
+  });
+});
+
 test("Watch Later snapshot uses complete To View validation and preserves metadata", async () => {
   const valid = await fetchWatchLaterSnapshot({
     async get() {

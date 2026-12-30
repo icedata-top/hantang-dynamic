@@ -25,6 +25,16 @@ Upgrade notes:
 
 Changes:
 
+- Changes Watch Later lists far less often: a video already listed is ranked as if
+  its sampling interval, or among the newest videos its age, were half, so it
+  leaves only for a clearly more urgent one. Videos sampled often and new ones
+  still get in at the next cycle. The newest videos are now picked first and the
+  shortest intervals from the rest, so a listed video that slows down is not
+  swapped for an older one from the newest part.
+- A `-702` on a Watch Later delete now means that the account's delete quota is
+  used up. No further delete is sent for that account until the next 00:00 or
+  12:00 UTC; additions into free places, reading and sampling go on. It is logged
+  once and no longer counts towards the endpoint error-rate alert.
 - A refused Watch Later change, such as `-702` on a delete, now stops only further
   changes to that account's list for the cycle, and the log names the account,
   action and video. Previously a failed delete ended the whole cycle for every

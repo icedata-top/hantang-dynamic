@@ -447,11 +447,18 @@ test("gone content and caller-handled answers are not counted as failures", asyn
       } as never),
     );
     client.defaults.adapter = answer(200, { code: -702 });
-    await mutateWatchLater(account, 1n, "delete");
+    await mutateWatchLater(account, 1n, "add");
     assert.deepEqual(await results(), [
       ["/refused", "error", 1],
-      ["/del", "error", 1],
+      ["/add", "error", 1],
     ]);
+
+    // A used-up delete quota is waited out, so it is no failure either.
+    apiRequestsTotal.reset();
+    errorLog.mock.resetCalls();
+    assert.equal(await mutateWatchLater(account, 1n, "delete"), -702);
+    assert.deepEqual(await results(), [["/del", "success", 1]]);
+    assert.equal(errorLog.mock.callCount(), 0);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
