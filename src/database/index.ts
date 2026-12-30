@@ -698,8 +698,11 @@ export class Database {
 
   // ===== Watch-later Operations =====
 
-  public async getDesiredWatchLaterSet(targetCount: number): Promise<bigint[]> {
-    return getDesiredWatchLaterSet(this.ensurePool(), targetCount);
+  public async getDesiredWatchLaterSet(
+    targetCount: number,
+    listedAids: readonly bigint[],
+  ): Promise<bigint[]> {
+    return getDesiredWatchLaterSet(this.ensurePool(), targetCount, listedAids);
   }
 
   public async syncWatchLaterSnapshot(

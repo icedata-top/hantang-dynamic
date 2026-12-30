@@ -123,6 +123,7 @@ export class MinuteHandler {
   >();
   private readonly deletedWatchLaterAids = new Set<string>();
   private readonly refusedWatchLaterChangeIds = new Set<bigint>();
+  private readonly watchLaterDeleteBlockedUntil = new Map<bigint, number>();
 
   constructor(dependencies: MinuteHandlerDependencies = {}) {
     this.db = dependencies.database ?? Database.getInstance();
@@ -465,6 +466,7 @@ export class MinuteHandler {
               this.watchLaterRateLimits.delete(accountId),
             deletedVideoAids: this.deletedWatchLaterAids,
             refusedChangeAccountIds: this.refusedWatchLaterChangeIds,
+            deleteBlockedUntil: this.watchLaterDeleteBlockedUntil,
           },
         );
       } catch (error) {

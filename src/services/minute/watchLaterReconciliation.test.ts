@@ -123,10 +123,12 @@ test("syncs healthy snapshots, deletes globally before adding, and shares pacing
   const delays: number[] = [];
   const metadata: Array<ReadonlyArray<{ aid: bigint; pidV2: number }>> = [];
   let target = 0;
+  let listed: readonly bigint[] = [];
   const result = await runAutomaticWatchLaterManagement(
     database({
-      async getDesiredWatchLaterSet(requested) {
+      async getDesiredWatchLaterSet(requested, listedAids) {
         target = requested;
+        listed = listedAids;
         return [1n, 2n, 3n, 4n];
       },
       async syncWatchLaterSnapshot(_accountId, _aids, pidV2Metadata) {
@@ -146,6 +148,7 @@ test("syncs healthy snapshots, deletes globally before adding, and shares pacing
     },
   );
   assert.equal(target, 4);
+  assert.deepEqual(listed, [90n, 91n]);
   assert.deepEqual(metadata, [[{ aid: 90n, pidV2: 22 }], []]);
   assert.deepEqual(actions, [
     "/del:90",
@@ -369,7 +372,7 @@ test("a refused change stops only that account's changes for the cycle", async (
       },
     }),
     [
-      account([snapshot([90, 91])], [-702], "7", actions),
+      account([snapshot([90, 91])], [0, 0, -702], "7", actions),
       account([snapshot([92])], [], "8", actions),
     ],
     undefined,
@@ -381,18 +384,92 @@ test("a refused change stops only that account's changes for the cycle", async (
     },
   );
 
-  assert.deepEqual(actions, ["/del:90", "/del:92", "/add:2", "/add:4"]);
+  assert.deepEqual(actions, [
+    "/del:90",
+    "/del:91",
+    "/del:92",
+    "/add:1",
+    "/add:2",
+    "/add:4",
+  ]);
   assert.deepEqual(
     result.map(({ reason }) => reason),
-    ["rate_limited", "completed", "completed"],
+    ["completed", "completed", "rate_limited", "completed"],
   );
   assert.deepEqual([...refused], [7n]);
   assert.deepEqual(readLimited, []);
   assert.deepEqual(healthy, [[], [7n, 8n]]);
   assert.match(
     String(warn.mock.calls[0]?.arguments[0]),
-    /account 7: delete of av90 refused \(code -702\)/,
+    /account 7: add of av1 refused \(code -702\)/,
   );
+});
+
+test("a used-up delete quota stops that account's deletes until 00:00 or 12:00 UTC", async (t) => {
+  const warn = t.mock.method(logger, "warn", () => {});
+  const actions: string[] = [];
+  const deleteBlockedUntil = new Map<bigint, number>();
+  const accounts = [
+    account(
+      [
+        snapshot([90, 91, 92]),
+        snapshot([90, 91, 92, 1]),
+        snapshot([90, 91, 92, 1]),
+      ],
+      [-702],
+      "7",
+      actions,
+    ),
+    account(
+      [snapshot([93]), snapshot([2, 4]), snapshot([2, 4, 3, 5])],
+      [],
+      "8",
+      actions,
+    ),
+  ];
+  let time = Date.parse("2026-12-30T10:00:00.000Z");
+  const cycle = async () => {
+    actions.length = 0;
+    const result = await runAutomaticWatchLaterManagement(
+      database({
+        async getDesiredWatchLaterSet() {
+          return [1n, 2n, 3n, 4n, 5n];
+        },
+      }),
+      accounts,
+      4,
+      { now: () => time, async delay() {}, deleteBlockedUntil },
+    );
+    return result.map(({ reason }) => reason);
+  };
+
+  // The other account goes on, and account 7 adds into its one free place.
+  assert.deepEqual(await cycle(), [
+    "delete_quota_used",
+    "completed",
+    "completed",
+    "completed",
+  ]);
+  assert.deepEqual(actions, [
+    "/del:90",
+    "/del:93",
+    "/add:1",
+    "/add:2",
+    "/add:4",
+  ]);
+  // Account 7 is full of videos it cannot remove, so new ones go to account 8.
+  time = Date.parse("2026-12-30T11:59:59.000Z");
+  await cycle();
+  assert.deepEqual(actions, ["/add:3", "/add:5"]);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(
+    String(warn.mock.calls[0]?.arguments[0]),
+    "Watch Later account 7: delete of av90 refused (code -702); no more deletes until 2026-12-30T12:00:00.000Z",
+  );
+
+  time = Date.parse("2026-12-30T12:00:00.000Z");
+  await cycle();
+  assert.deepEqual(actions, ["/del:90", "/del:91", "/del:92"]);
 });
 
 test("snapshot -702 reports the account and excludes it while rate-limited", async () => {

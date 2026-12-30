@@ -183,16 +183,20 @@ test("watch-later cycles schedule fifteen minutes from the prior start", async (
   assert.ok(delay <= fifteenMinutes * 1.05);
 });
 
-test("deleted Watch Later videos are remembered from one cycle to the next", async () => {
+test("deleted videos and the delete quota are remembered between Watch Later cycles", async () => {
   const originalSetTimeout = globalThis.setTimeout;
-  const knownAtCycleStart: string[][] = [];
+  const knownAtCycleStart: (string | bigint)[][] = [];
   const controller = new AbortController();
   const handler = new MinuteHandler({
     database: database(() => {}),
     loadAccounts: () => [],
     async runWatchLaterManagement(_database, _accounts, _capacity, options) {
-      knownAtCycleStart.push([...(options?.deletedVideoAids ?? [])]);
+      knownAtCycleStart.push([
+        ...(options?.deletedVideoAids ?? []),
+        ...(options?.deleteBlockedUntil?.keys() ?? []),
+      ]);
       options?.deletedVideoAids?.add("1");
+      options?.deleteBlockedUntil?.set(7n, 1);
       if (knownAtCycleStart.length === 2) {
         Reflect.set(handler, "isRunning", false);
         controller.abort();
@@ -213,7 +217,7 @@ test("deleted Watch Later videos are remembered from one cycle to the next", asy
   } finally {
     globalThis.setTimeout = originalSetTimeout;
   }
-  assert.deepEqual(knownAtCycleStart, [[], ["1"]]);
+  assert.deepEqual(knownAtCycleStart, [[], ["1", 7n]]);
 });
 
 test("startup sampling -702 waits for the next scheduled cycle before retry", async () => {

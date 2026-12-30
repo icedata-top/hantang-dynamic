@@ -16,14 +16,23 @@ test("desired sets use deterministic 600/400 pools for one through three account
         },
       } as Pool,
       accounts * 1_000,
+      [5n, 6n],
     );
     assert.match(query, /LIMIT \(\$1 \* 3 \/ 5\)/);
     assert.match(query, /\(\$1 \* 2 \/ 5\)/);
-    assert.match(query, /ORDER BY priority ASC, aid ASC/);
+    // Listed videos rank as if their interval, or their age, were half.
+    assert.match(
+      query,
+      /priority \* CASE WHEN aid = ANY\(\$2::bigint\[\]\) THEN 1 ELSE 2 END/,
+    );
+    assert.match(
+      query,
+      /\(pubdate \+ extract\(epoch FROM now\(\)\)::bigint\) \/ 2/,
+    );
     // Plain DESC matches the (is_filtered, pubdate DESC) index; NULLS LAST would not.
     assert.match(query, /video\.pubdate IS NOT NULL/);
     assert.match(query, /ORDER BY video\.pubdate DESC, video\.aid DESC/);
-    assert.deepEqual(values, [accounts * 1_000]);
+    assert.deepEqual(values, [accounts * 1_000, ["5", "6"]]);
   }
 });
 

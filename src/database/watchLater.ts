@@ -3,49 +3,77 @@ import { updateProcessedVideoMetadata } from "./videos.js";
 
 export type WatchLaterAction = "add" | "delete";
 
+/**
+ * The target set: 2/5 by newest publish date, then 3/5 by shortest sampling
+ * interval among the others.
+ * A video in `listedAids` (on a list now) is ranked as if its interval, or in
+ * the newest part its age, were half. It leaves only for a clearly more urgent
+ * video, so small changes of the interval do not swap videos every cycle.
+ */
 export async function getDesiredWatchLaterSet(
   pool: Pool,
   targetCount: number,
+  listedAids: readonly bigint[],
 ): Promise<bigint[]> {
   const result = await pool.query<{ aid: string }>(
-    `WITH priority_candidates AS (
-       SELECT aid, priority
-       FROM video_collection_state
-       WHERE priority > 0
-         AND NOT (-1 = ANY(watch_later_managed_account_ids))
-       ORDER BY priority ASC, aid ASC
-       LIMIT ($1 * 3 / 5)
-     ),
-     rolling_candidates AS (
-       SELECT state.aid
+    `WITH newest_candidates AS (
+       (SELECT state.aid, video.pubdate
+        FROM video_collection_state AS state
+        INNER JOIN processed_videos AS video ON video.aid = state.aid
+        WHERE state.priority >= 0
+          AND video.is_filtered = TRUE
+          AND video.pubdate IS NOT NULL
+          AND COALESCE(video.is_deleted, FALSE) = FALSE
+          AND NOT (-1 = ANY(state.watch_later_managed_account_ids))
+        ORDER BY video.pubdate DESC, video.aid DESC
+        LIMIT ($1 * 2 / 5))
+       UNION
+       SELECT state.aid, video.pubdate
        FROM video_collection_state AS state
        INNER JOIN processed_videos AS video ON video.aid = state.aid
-       WHERE state.priority >= 0
+       WHERE state.aid = ANY($2::bigint[])
+         AND state.priority >= 0
          AND video.is_filtered = TRUE
          AND video.pubdate IS NOT NULL
          AND COALESCE(video.is_deleted, FALSE) = FALSE
          AND NOT (-1 = ANY(state.watch_later_managed_account_ids))
+     ),
+     rolling_candidates AS (
+       SELECT aid,
+              CASE WHEN aid = ANY($2::bigint[])
+                THEN (pubdate + extract(epoch FROM now())::bigint) / 2
+                ELSE pubdate
+              END AS pubdate_order
+       FROM newest_candidates
+       ORDER BY pubdate_order DESC, aid DESC
+       LIMIT ($1 * 2 / 5)
+     ),
+     priority_candidates AS (
+       SELECT aid,
+              priority * CASE WHEN aid = ANY($2::bigint[]) THEN 1 ELSE 2 END
+                AS priority_order,
+              aid <> ALL($2::bigint[]) AS unlisted
+       FROM video_collection_state AS state
+       WHERE priority > 0
+         AND NOT (-1 = ANY(watch_later_managed_account_ids))
          AND NOT EXISTS (
            SELECT 1
-           FROM priority_candidates
-           WHERE priority_candidates.aid = state.aid
+           FROM rolling_candidates
+           WHERE rolling_candidates.aid = state.aid
          )
-       ORDER BY video.pubdate DESC, video.aid DESC
-       LIMIT ($1 * 2 / 5)
+       ORDER BY priority_order ASC, unlisted ASC, aid ASC
+       LIMIT ($1 * 3 / 5)
      )
-     SELECT aid, 0 AS section, priority AS priority_order,
-            aid AS priority_aid_order, NULL::bigint AS pubdate_order,
-            NULL::bigint AS rolling_aid_order
+     SELECT aid, 0 AS section, priority_order, unlisted,
+            NULL::bigint AS pubdate_order
      FROM priority_candidates
      UNION ALL
-     SELECT rolling_candidates.aid, 1 AS section, 0 AS priority_order,
-            NULL::bigint AS priority_aid_order, video.pubdate AS pubdate_order,
-            video.aid AS rolling_aid_order
+     SELECT aid, 1 AS section, 0 AS priority_order, FALSE AS unlisted,
+            pubdate_order
      FROM rolling_candidates
-     INNER JOIN processed_videos AS video ON video.aid = rolling_candidates.aid
-     ORDER BY section ASC, priority_order ASC, priority_aid_order ASC NULLS LAST,
-              pubdate_order DESC NULLS LAST, rolling_aid_order DESC NULLS LAST`,
-    [targetCount],
+     ORDER BY section ASC, priority_order ASC, unlisted ASC,
+              pubdate_order DESC NULLS LAST, aid ASC`,
+    [targetCount, listedAids.map(String)],
   );
 
   return result.rows.map((row) => BigInt(row.aid));

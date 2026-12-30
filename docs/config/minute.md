@@ -68,12 +68,25 @@ The client assigns at most 980 target videos to each healthy account, leaving 20
 Watch Later slots free. A target video stays on the healthy account whose list
 already holds it; if several do, one keeps it. New target videos, and those
 above an account's 980, go to the account with the most free places.
+
+The target is two fifths the newest videos and three fifths those with the
+shortest sampling interval among the others. A video that a healthy account already lists is ranked as
+if its interval were half, and in the newest part as if it were half as old, so
+it leaves the list only for a clearly more urgent video. Without this, each
+change of an interval near the cut would swap videos, and Bilibili allows an
+account only about 1,000 deletes in each of the two 12-hour windows that start at
+00:00 and 12:00 UTC.
+
 Reconciliation first deletes items not assigned to the account from all healthy
 accounts, then adds target items. Each item is mutated with its own POST, with
 at least one second between POST attempts across all accounts in the cycle. A
 refused or unanswered change stops further changes on that account for the
 cycle, while the other accounts continue; the log line names the account, the
-action and the AID. A `90003` answer to an add (video deleted) skips
+action and the AID. A delete answered `-702` is the used-up quota: no further
+delete is sent for that account until the next 00:00 or 12:00 UTC, while it still
+takes additions into free places and new videos go to accounts that can make
+room. This is logged once, does not count as a failed request, and is forgotten
+on restart. A `90003` answer to an add (video deleted) skips
 only that video: its AID is logged as a warning, and it is not tried again until
 it has left the target set and returned, or the application restarts. A shutdown
 request or the cycle deadline stops the whole cycle. The next cycle starts
@@ -104,8 +117,9 @@ a list read removes that account from routing for the current reconciliation
 cycle. The next 15-minute cycle retries it. A repeated `-702` then starts a
 30-minute cooldown that skips intervening cycles. A later successful
 snapshot-health scan clears the rate-limit state and restores the account. A
-`-702` answer to a list change only stops changes on that account until the next
-cycle; its list is still read and sampled. In the live
+`-702` answer to a list change never does this: after an addition it stops
+changes on that account until the next cycle, after a delete only its deletes
+until the quota starts again. Its list is still read and sampled. In the live
 favorite response, `cnt_info` supplies `collect`, `play`, `danmaku`, and
 `reply`; `play` is required for a usable sample. The AID and supplied counters
 may be JSON numbers or decimal strings and are normalized exactly. Optional
