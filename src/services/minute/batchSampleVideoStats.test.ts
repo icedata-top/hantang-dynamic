@@ -627,3 +627,30 @@ test("favorite fallback failures and malformed tuples are not reported as missin
 
   assert.deepEqual(reported, []);
 });
+
+test("a To View read also reports the listed videos that were not requested", async () => {
+  const unrequested: bigint[] = [];
+  const list = [1, 2, 3].map((aid) => toViewResponse(aid).data.list[0]);
+  const samples = await batchSampleVideoStats([1n], {
+    toViewAccounts: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            return { data: { code: 0, data: { count: 3, list } } };
+          },
+        },
+      },
+    ],
+    observedWatchLaterAccountIdsByAid: new Map([["1", [7n]]]),
+    healthyWatchLaterAccountIds: new Set([7n]),
+    onUnrequestedWatchLaterSamples: (others) => {
+      unrequested.push(...others.map((sample) => sample.aid));
+    },
+  });
+  assert.deepEqual(
+    samples.map((sample) => sample.aid),
+    [1n],
+  );
+  assert.deepEqual(unrequested, [2n, 3n]);
+});

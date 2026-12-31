@@ -1,8 +1,20 @@
-import type { PersistableVideoMinuteSample } from "../../types/models/minute";
+import type {
+  EarlyMinuteSampleBaseline,
+  PersistableVideoMinuteSample,
+} from "../../types/models/minute";
+import {
+  calculateMinutePriority,
+  type PriorityPolicyOptions,
+} from "./priorityPolicy";
 
 const HUNDRED_BUCKET_SIZE = 100;
 const VIEW_DELTA_THRESHOLD = 50;
 const COUNTER_CHANGE_INTERVAL_MS = 15 * 60 * 1000;
+/**
+ * Bilibili refreshes view counters about every 75 s. Over a shorter span one
+ * refresh looks like fast growth.
+ */
+const MIN_GROWTH_SPAN_MS = 75 * 1000;
 
 function hasAnyCounterChange(
   previous: PersistableVideoMinuteSample,
@@ -42,4 +54,24 @@ export function shouldPersistMinuteSample(
     sample.time.getTime() - previous.time.getTime() >=
       COUNTER_CHANGE_INTERVAL_MS && hasAnyCounterChange(previous, sample)
   );
+}
+
+/**
+ * Whether to store a sample of a video that is not due: its first one, or one
+ * whose gain since the latest stored sample asks for half its interval or less.
+ */
+export function shouldPersistEarlyMinuteSample(
+  baseline: EarlyMinuteSampleBaseline,
+  sample: PersistableVideoMinuteSample,
+  options: PriorityPolicyOptions,
+): boolean {
+  const { previous } = baseline;
+  if (!shouldPersistMinuteSample(previous, sample)) return false;
+  if (baseline.neverSampled || previous === null) return true;
+
+  const spanMs = sample.time.getTime() - previous.time.getTime();
+  const gain = sample.view - previous.view;
+  if (spanMs < MIN_GROWTH_SPAN_MS || gain <= 0) return false;
+  const wanted = calculateMinutePriority((gain * 86_400_000) / spanMs, options);
+  return wanted * 2 <= baseline.priority;
 }

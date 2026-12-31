@@ -20,6 +20,7 @@ import type {
 } from "../types/models/database.js";
 import type {
   DailyCollectionCandidate,
+  EarlyMinuteSampleBaseline,
   PersistableVideoMinuteSample,
   VideoMinuteSample,
 } from "../types/models/minute.js";
@@ -108,6 +109,7 @@ import {
 } from "./users.js";
 import { getDailyCollectionCandidates } from "./videoDaily.js";
 import {
+  getEarlyMinuteSampleBaselines,
   getLatestVideoMinuteSamples,
   insertVideoMinuteSamples,
   insertVideoMinuteSamplesWithGateCrossings,
@@ -688,6 +690,12 @@ export class Database {
       this.ensurePool(),
       samples,
     );
+  }
+
+  public async getEarlyMinuteSampleBaselines(
+    aids: bigint[],
+  ): Promise<Map<bigint, EarlyMinuteSampleBaseline>> {
+    return getEarlyMinuteSampleBaselines(this.ensurePool(), aids);
   }
 
   public async getLatestVideoMinuteSamples(

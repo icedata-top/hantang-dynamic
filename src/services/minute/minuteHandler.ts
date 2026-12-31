@@ -24,7 +24,10 @@ import {
 } from "./batchSampleVideoStats";
 import { isPersistableVideoMinuteSample } from "./completeSample";
 import { resolveMissingVideo } from "./missingVideoResolution";
-import { shouldPersistMinuteSample } from "./persistencePolicy";
+import {
+  shouldPersistEarlyMinuteSample,
+  shouldPersistMinuteSample,
+} from "./persistencePolicy";
 import {
   mutateWatchLater,
   WatchLaterMutationPrePostAbortError,
@@ -47,6 +50,7 @@ export type MinuteDatabase = Pick<
   | "advanceFailedMinuteVideos"
   | "advanceSuppressedMinuteSamples"
   | "getDesiredWatchLaterSet"
+  | "getEarlyMinuteSampleBaselines"
   | "syncWatchLaterSnapshot"
   | "getLatestVideoMinuteSamples"
   | "getNextMinuteDueAt"
@@ -515,6 +519,7 @@ export class MinuteHandler {
   /**
    * Fetch valid stats for due videos, then persist samples that meet the
    * counter-aware minute policy and advance all remaining valid coverage.
+   * Listed videos that are not due are stored too when a sample helps.
    */
   async processBatch(
     due: {
@@ -530,6 +535,7 @@ export class MinuteHandler {
     const aids = due.map((d) => d.aid);
     let samples: VideoMinuteSample[] = [];
     const missingFromFavorite: FavoriteFallbackMissingAid[] = [];
+    const notDueSamples: VideoMinuteSample[] = [];
     try {
       const accounts = this.accounts();
       const observedWatchLaterAccountIdsByAid = new Map(
@@ -552,6 +558,9 @@ export class MinuteHandler {
           },
           onFavoriteFallbackMissing: (missing) => {
             missingFromFavorite.push(...missing);
+          },
+          onUnrequestedWatchLaterSamples: (unrequested) => {
+            notDueSamples.push(...unrequested);
           },
         });
       } catch (error) {
@@ -605,11 +614,20 @@ export class MinuteHandler {
           !samplesByAid.has(aid.toString()) || invalidAids.has(aid.toString()),
       );
 
-      if (changed.length > 0) {
+      const early = await this.selectEarlySamples(notDueSamples);
+      // One insert, so its rows are locked in one AID-ordered pass.
+      const rows = [...changed, ...early];
+
+      if (rows.length > 0) {
         try {
           const persisted =
-            await this.db.insertVideoMinuteSamplesWithGateCrossings(changed);
-          minuteSamplesTotal.inc({ outcome: "persisted" }, changed.length);
+            await this.db.insertVideoMinuteSamplesWithGateCrossings(rows);
+          if (changed.length > 0) {
+            minuteSamplesTotal.inc({ outcome: "persisted" }, changed.length);
+          }
+          if (early.length > 0) {
+            minuteSamplesTotal.inc({ outcome: "early" }, early.length);
+          }
           if (persisted.gateCrossingsError !== undefined) {
             logger.error(
               "Minute gate crossing lookup failed:",
@@ -628,9 +646,12 @@ export class MinuteHandler {
           }
         } catch (error) {
           logger.error("Minute sample write failed:", error);
-          minuteSamplesTotal.inc({ outcome: "failed" }, aids.length);
-          await this.db.advanceFailedMinuteVideos(aids, attemptStartedAt);
-          return aids.length;
+          // With only early rows lost, the due videos are handled as usual.
+          if (changed.length > 0) {
+            minuteSamplesTotal.inc({ outcome: "failed" }, aids.length);
+            await this.db.advanceFailedMinuteVideos(aids, attemptStartedAt);
+            return aids.length;
+          }
         }
       }
 
@@ -660,6 +681,32 @@ export class MinuteHandler {
       return aids.length;
     } finally {
       endBatch();
+    }
+  }
+
+  /** The samples of videos that are not due which are worth storing now. */
+  private async selectEarlySamples(
+    samples: VideoMinuteSample[],
+  ): Promise<PersistableVideoMinuteSample[]> {
+    if (samples.length === 0) return [];
+    try {
+      const baselines = await this.db.getEarlyMinuteSampleBaselines(
+        samples.map((sample) => sample.aid),
+      );
+      return samples.filter(
+        (sample): sample is PersistableVideoMinuteSample => {
+          const baseline = baselines.get(sample.aid);
+          return (
+            baseline !== undefined &&
+            isPersistableVideoMinuteSample(sample) &&
+            shouldPersistEarlyMinuteSample(baseline, sample, config.minute)
+          );
+        },
+      );
+    } catch (error) {
+      // The due videos of this batch must not depend on the extra ones.
+      logger.error("Early minute sample lookup failed:", error);
+      return [];
     }
   }
 }

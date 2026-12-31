@@ -14,6 +14,15 @@ export interface PersistableVideoMinuteSample extends VideoMinuteSample {
   view: number;
 }
 
+/** What a sample of a video that is not due is compared with. */
+export interface EarlyMinuteSampleBaseline {
+  /** Sampling interval in minutes. */
+  priority: number;
+  neverSampled: boolean;
+  /** Latest stored sample. */
+  previous: PersistableVideoMinuteSample | null;
+}
+
 export interface CompleteVideoMinuteTuple {
   aid: bigint;
   time: Date;

@@ -33,6 +33,9 @@ function database(onSelect: () => void): MinuteDatabase {
     async getDesiredWatchLaterSet() {
       return [];
     },
+    async getEarlyMinuteSampleBaselines() {
+      return new Map();
+    },
     async syncWatchLaterSnapshot() {
       return 0;
     },
@@ -531,6 +534,68 @@ test("partial favorite samples persist initially and advance suppressed observat
   );
   minuteSamplesTotal.reset();
 });
+
+for (const insertFails of [false, true]) {
+  test(`listed videos that are not due are stored when a sample helps${insertFails ? ", and losing them fails nothing" : ""}`, async () => {
+    const inserted: bigint[] = [];
+    const suppressed: bigint[] = [];
+    const failed: bigint[] = [];
+    const sampledAt = new Date("2026-08-18T00:10:00.000Z");
+    const before = new Date("2026-08-18T00:08:00.000Z");
+    const previous = (aid: bigint) => ({ aid, time: before, view: 100 });
+    const db: MinuteDatabase = {
+      ...database(() => {}),
+      async getLatestVideoMinuteSamples() {
+        return new Map([[1n, previous(1n)]]);
+      },
+      async getEarlyMinuteSampleBaselines(aids) {
+        assert.deepEqual(aids, [2n, 3n, 4n]);
+        return new Map(
+          // 4n is not being sampled, so it has no baseline.
+          [2n, 3n].map((aid) => [
+            aid,
+            { priority: 60, neverSampled: false, previous: previous(aid) },
+          ]),
+        );
+      },
+      async insertVideoMinuteSamplesWithGateCrossings(samples) {
+        if (insertFails) throw new Error("write failed");
+        inserted.push(...samples.map((sample) => sample.aid));
+        return { inserted: samples.length, gateCrossings: [] };
+      },
+      async advanceSuppressedMinuteSamples(samples) {
+        suppressed.push(...samples.map((sample) => sample.aid));
+        return samples.length;
+      },
+      async advanceFailedMinuteVideos(aids) {
+        failed.push(...aids);
+        return aids.length;
+      },
+    };
+    const handler = new MinuteHandler({
+      database: db,
+      loadAccounts: () => [],
+      async sampleVideoStats(_aids, options) {
+        options?.onUnrequestedWatchLaterSamples?.([
+          { aid: 2n, time: sampledAt, view: 900 },
+          { aid: 3n, time: sampledAt, view: 101 },
+          { aid: 4n, time: sampledAt, view: 900 },
+        ]);
+        return [{ aid: 1n, time: sampledAt, view: 101 }];
+      },
+    });
+
+    minuteSamplesTotal.reset();
+    await handler.processBatch([
+      { aid: 1n, lastView: 100n, watchLaterManagedAccountIds: [] },
+    ]);
+
+    assert.deepEqual(inserted, insertFails ? [] : [2n]);
+    assert.deepEqual(suppressed, [1n]);
+    assert.deepEqual(failed, []);
+    minuteSamplesTotal.reset();
+  });
+}
 
 test("new persisted gate crossings queue one recommendation source per video", async () => {
   const collected: bigint[][] = [];

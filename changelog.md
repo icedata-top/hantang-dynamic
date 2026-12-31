@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Samples videos from Watch Later list reads before they are due. Each read
+  already carries the counters of the whole list: a listed video now gets its
+  first sample from the next read, and is sampled again when its gain since the
+  latest stored sample asks for half its interval or less, over at least 75 s. A
+  new video that grows fast reaches the 75 s interval in minutes instead of
+  hours. No extra API requests are sent. These rows are counted as
+  `bili_tracker_minute_samples_total{outcome="early"}`.
 - Changes Watch Later lists far less often: a video already listed is ranked as if
   its sampling interval, or among the newest videos its age, were half, so it
   leaves only for a clearly more urgent one. Videos sampled often and new ones

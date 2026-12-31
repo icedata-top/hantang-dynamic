@@ -225,6 +225,11 @@ export async function batchSampleVideoStats(
      * an outage is never mistaken for a missing video.
      */
     onFavoriteFallbackMissing?(missing: FavoriteFallbackMissingAid[]): void;
+    /**
+     * Called with the listed videos that were not requested: every To View
+     * read carries the counters of its whole list.
+     */
+    onUnrequestedWatchLaterSamples?(samples: VideoMinuteSample[]): void;
     dependencies?: Partial<BatchSampleDependencies>;
   },
 ): Promise<VideoMinuteSample[]> {
@@ -234,6 +239,7 @@ export async function batchSampleVideoStats(
   const samplesByAid = new Map<string, VideoMinuteSample>();
   const toViewSamples: VideoMinuteSample[] = [];
   const absentFromToViewAccountByAid = new Map<string, bigint>();
+  const unrequestedByAid = new Map<string, VideoMinuteSample>();
 
   const routing = selectWatchLaterRouting(
     aids,
@@ -258,6 +264,10 @@ export async function batchSampleVideoStats(
       );
       toViewSamples.push(...routedSamples);
       if (fetchedSamples === undefined) continue;
+      for (const sample of fetchedSamples) {
+        const key = sample.aid.toString();
+        if (!requestedAids.has(key)) unrequestedByAid.set(key, sample);
+      }
       // The account's complete list was read; AIDs it lacks are no longer
       // in that Watch Later list.
       const presentKeys = new Set(
@@ -269,6 +279,10 @@ export async function batchSampleVideoStats(
         }
       }
     }
+  }
+
+  if (unrequestedByAid.size > 0) {
+    options?.onUnrequestedWatchLaterSamples?.([...unrequestedByAid.values()]);
   }
 
   const coverage = partitionMinuteSamplingCoverage(aids, toViewSamples);

@@ -152,6 +152,22 @@ would gain `target_delta_per_sample` views at that rate, within
 The next daily refresh replaces the result with the priority from the daily
 data.
 
+## Samples from reads before the due time
+
+A Watch Later read returns the counters of the account's whole list, whichever
+due videos it was made for. A listed video that is being sampled but is not due
+is stored from such a read in two cases:
+
+- It has never been sampled.
+- At least 75 seconds have passed since its latest stored sample, and the gain
+  since then asks for half its interval or less.
+
+The sample must also pass the rule every sample passes to be stored: the views
+reach another hundred, rise by more than 50, or a counter changed and 15 minutes
+have passed. Its interval then changes as after any stored sample, so it halves
+at most once for each of these rows. No request is made for them, and videos
+that are not stored are left as they were.
+
 ## Shared departure at interval 1
 
 Bilibili updates view counters about every 75 seconds, so a video at interval
@@ -225,6 +241,8 @@ The minute and Watch Later metrics use bounded outcome labels:
 
 - `bili_tracker_minute_samples_total{outcome="persisted"}` counts valid
   observations inserted into `video_minute`.
+- `bili_tracker_minute_samples_total{outcome="early"}` counts rows inserted from
+  Watch Later reads for videos that were not due.
 - `bili_tracker_minute_samples_total{outcome="suppressed"}` counts valid
   observations omitted from sparse minute history while the latest observation
   and scheduling state are advanced.

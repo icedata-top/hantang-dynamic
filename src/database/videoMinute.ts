@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import type {
+  EarlyMinuteSampleBaseline,
   PersistableVideoMinuteSample,
   VideoMinuteSample,
 } from "../types/models/minute.js";
@@ -202,6 +203,76 @@ export async function getLatestVideoMinuteSamples(
           reply: row.reply,
           share: row.share,
           like: row.like,
+        },
+      ];
+    }),
+  );
+}
+
+/**
+ * What a sample of a video that is not due is compared with: its interval and
+ * latest stored sample. Videos that could not be sampled sooner are left out.
+ */
+export async function getEarlyMinuteSampleBaselines(
+  pool: Pool,
+  aids: bigint[],
+): Promise<Map<bigint, EarlyMinuteSampleBaseline>> {
+  if (aids.length === 0) return new Map();
+  // One index probe per video: DISTINCT ON would read its whole history.
+  const result = await pool.query<{
+    aid: string;
+    priority: number;
+    never_sampled: boolean;
+    time: Date | null;
+    coin: number | null;
+    favorite: number | null;
+    danmaku: number | null;
+    view: number | null;
+    reply: number | null;
+    share: number | null;
+    like: number | null;
+  }>(
+    `SELECT s.aid, s.priority,
+       s.last_minute_success_at IS NULL AS never_sampled,
+       p."time", p.coin, p.favorite, p.danmaku, p."view", p.reply, p.share, p."like"
+     FROM unnest($1::bigint[]) AS listed(aid)
+     JOIN video_collection_state s ON s.aid = listed.aid
+     LEFT JOIN LATERAL (
+       SELECT "time", coin, favorite, danmaku, "view", reply, share, "like"
+       FROM video_minute
+       WHERE aid = listed.aid
+         AND "view" IS NOT NULL
+       ORDER BY "time" DESC
+       LIMIT 1
+     ) p ON true
+     WHERE s.priority > 0
+       AND s.next_minute_due_at IS NOT NULL
+       AND (s.priority > 1 OR s.last_minute_success_at IS NULL)`,
+    [aids.map((aid) => aid.toString())],
+  );
+
+  return new Map(
+    result.rows.map((row) => {
+      const aid = BigInt(row.aid);
+      return [
+        aid,
+        {
+          priority: row.priority,
+          neverSampled: row.never_sampled,
+          previous:
+            row.time === null || row.view === null
+              ? null
+              : {
+                  aid,
+                  time: new Date(row.time),
+                  coin: row.coin,
+                  favorite: row.favorite,
+                  danmaku: row.danmaku,
+                  view: row.view,
+                  reply: row.reply,
+                  share: row.share,
+                  like: row.like,
+                },
         },
       ];
     }),
