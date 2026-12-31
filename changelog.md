@@ -25,6 +25,13 @@ Upgrade notes:
 
 Changes:
 
+- Reads the Watch Later lists together every 75 s, when videos at interval 1
+  fall due, instead of once for every due batch. Due videos on a list wait for
+  the next read; the batch API samples the rest.
+- Compares every video of every list read with its latest stored sample and
+  stores it by the usual rule, due or not. Before, only due videos were kept.
+  These rows are counted as
+  `bili_tracker_minute_samples_total{outcome="listed"}`.
 - Changes Watch Later lists far less often: a video already listed is ranked as if
   its sampling interval, or among the newest videos its age, were half, so it
   leaves only for a clearly more urgent one. Videos sampled often and new ones

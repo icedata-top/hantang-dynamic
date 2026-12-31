@@ -3,6 +3,7 @@ import { isAccountAuthError } from "../../api/client";
 import { config } from "../../config";
 import type { WatchLaterAction } from "../../database/watchLater";
 import { watchLaterMutationsTotal } from "../../metrics/registry";
+import type { CompleteVideoMinuteTuple } from "../../types/models/minute";
 import { sharedApiRateLimiter } from "../../utils/apiRateLimiter";
 import { logger } from "../../utils/logger";
 import {
@@ -40,6 +41,7 @@ export interface WatchLaterAccountContext extends ToViewAccountIdentity {
 
 export interface WatchLaterSnapshot {
   aids: Set<string>;
+  samples: CompleteVideoMinuteTuple[];
   pidV2Metadata: Array<{ aid: bigint; pidV2: number }>;
   tidV2Metadata: Array<{ aid: bigint; tidV2: number }>;
 }
@@ -120,6 +122,7 @@ export async function fetchWatchLaterSnapshot(
   }
   return {
     aids: new Set(snapshot.samples.map((sample) => sample.aid.toString())),
+    samples: snapshot.samples,
     pidV2Metadata: snapshot.pidV2Metadata,
     tidV2Metadata: snapshot.tidV2Metadata,
   };

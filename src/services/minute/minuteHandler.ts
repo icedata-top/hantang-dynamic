@@ -1,6 +1,6 @@
 import { fetchVideoFullDetail, videoExists } from "../../api/video";
 import { config } from "../../config";
-import { loadAccounts } from "../../core/account";
+import { type AccountContext, loadAccounts } from "../../core/account";
 import { Database } from "../../database";
 import {
   minuteBatchDurationSeconds,
@@ -35,6 +35,12 @@ const MAX_SLEEP_MS = 60_000;
 const MIN_SLEEP_MS = 100;
 /** Non-gate videos wait at most this long before being flushed. */
 const BATCH_TIMEOUT_MS = 30_000;
+/**
+ * Every Watch Later list is read once at each multiple of this time. It is how
+ * often Bilibili renews view counts, and videos at interval 1 fall due at these
+ * times.
+ */
+const LIST_PERIOD_MS = 75_000;
 export const WATCH_LATER_RATE_LIMIT_COOLDOWN_MS = 30 * 60_000;
 const RECOMMENDATION_REFRESH_BATCH_SIZE = 100;
 const MAX_PENDING_RECOMMENDATION_SOURCES = 200;
@@ -48,6 +54,7 @@ export type MinuteDatabase = Pick<
   | "advanceSuppressedMinuteSamples"
   | "getCollectionWhitelist"
   | "getDesiredWatchLaterSet"
+  | "getComparableMinuteVideos"
   | "syncWatchLaterSnapshot"
   | "getLatestVideoMinuteSamples"
   | "getNextMinuteDueAt"
@@ -91,6 +98,11 @@ function cancellableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+interface ListAccount {
+  accountId: bigint;
+  account: AccountContext;
+}
+
 export class MinuteHandler {
   private db: MinuteDatabase;
   private readonly accounts: typeof loadAccounts;
@@ -118,6 +130,18 @@ export class MinuteHandler {
   private watchLaterManagementPromise: Promise<void> | null = null;
   private readonly healthyWatchLaterAccountIds = new Set<bigint>();
   private watchLaterCycle = 0;
+  /** The last period in which the lists were read. */
+  private listStep = 0;
+  /**
+   * Latest stored sample of the videos seen so far, null without one. Every
+   * list read is compared with it, and this handler is the only writer.
+   */
+  private readonly latestStored = new Map<
+    bigint,
+    PersistableVideoMinuteSample | null
+  >();
+  /** Counters from the list reads of the Watch Later cycle, not yet compared. */
+  private readonly snapshotSamples: VideoMinuteSample[] = [];
   private readonly watchLaterRateLimits = new Map<
     bigint,
     { lastCycle: number; cooldownUntil: number | null }
@@ -361,10 +385,39 @@ export class MinuteHandler {
     return false;
   }
 
+  /** The accounts whose lists are read. */
+  private listAccounts(): ListAccount[] {
+    return this.accounts()
+      .filter(
+        (account) => account.enableWatchLater && /^\d+$/.test(account.uid),
+      )
+      .map((account) => ({ accountId: BigInt(account.uid), account }));
+  }
+
+  /**
+   * Whether a due video is left for the next read of a list that holds it, at
+   * most 75 s away.
+   */
+  private waitsForList(video: {
+    needsSeconds: boolean;
+    watchLaterManagedAccountIds: bigint[];
+  }): boolean {
+    return (
+      !video.needsSeconds &&
+      video.watchLaterManagedAccountIds.some((accountId) =>
+        this.healthyWatchLaterAccountIds.has(accountId),
+      )
+    );
+  }
+
   /**
    * Main loop with batch-accumulation.
    *
-   * Non-gate videos are held until one of three flush triggers fires:
+   * The Watch Later lists are read together every 75 s; due videos on a list
+   * wait for that (see {@link waitsForList}). The other due videos go to the
+   * batch API.
+   *
+   * Of those, non-gate videos are held until one of three flush triggers fires:
    *   1. A near-gate or interval-1 video appears among the due set
    *   2. The due set reaches {@link config.minute.claimBatchSize} (SELECT limit)
    *   3. The earliest pending video has been due for ≥ {@link BATCH_TIMEOUT_MS}
@@ -379,65 +432,70 @@ export class MinuteHandler {
         // Both due queries of a pass use this time: a video that falls due
         // between them is then returned by the next-due query.
         const passTime = new Date(Date.now());
-        const due = await this.db.selectDueMinuteVideos(
-          config.minute.claimBatchSize,
-          passTime,
+        const due = await this.db.selectDueMinuteVideos(null, passTime);
+
+        const step = Math.floor(passTime.getTime() / LIST_PERIOD_MS);
+        const listAccounts = this.listAccounts();
+        const lists =
+          step > this.listStep
+            ? listAccounts.filter(({ accountId }) =>
+                this.healthyWatchLaterAccountIds.has(accountId),
+              )
+            : [];
+        const listed = due.filter((d) =>
+          lists.some(({ accountId }) =>
+            d.watchLaterManagedAccountIds.includes(accountId),
+          ),
+        );
+        const taken = new Set(listed);
+        const others = due.filter(
+          (d) => !taken.has(d) && !this.waitsForList(d),
         );
 
-        // ── Nothing due — sleep until the next video becomes due ──
-        if (due.length === 0) {
-          const nextDue = await this.db.getNextMinuteDueAt(passTime);
-          const now = Date.now();
-          const waitMs = nextDue
-            ? Math.max(
-                Math.min(nextDue.getTime() - now, MAX_SLEEP_MS),
-                MIN_SLEEP_MS,
-              )
-            : MAX_SLEEP_MS;
-          await cancellableSleep(waitMs, signal);
-          continue;
-        }
-
         // ── Evaluate flush triggers ──
-        const hasGate = due.some((d) => d.nearGate);
-        const isFull = due.length >= config.minute.claimBatchSize;
-        const earliestDueAt = Math.min(...due.map((d) => d.dueAt.getTime()));
+        const hasGate = others.some((d) => d.nearGate);
+        const isFull = others.length >= config.minute.claimBatchSize;
+        const earliestDueAt = Math.min(...others.map((d) => d.dueAt.getTime()));
         const waitedLongEnough = Date.now() - earliestDueAt >= BATCH_TIMEOUT_MS;
+        const flush = hasGate || isFull || waitedLongEnough;
 
-        if (hasGate || isFull || waitedLongEnough) {
-          const trigger = hasGate ? "gate" : isFull ? "full" : "timeout";
-          minuteBatchesTotal.inc({ trigger });
-          if (hasGate) {
-            logger.debug(`Minute batch flush: gate (${due.length} video(s))`);
-          } else if (isFull) {
+        if (flush || lists.length > 0 || this.snapshotSamples.length > 0) {
+          if (lists.length > 0) this.listStep = step;
+          const batch = flush
+            ? others.slice(0, config.minute.claimBatchSize)
+            : [];
+          if (flush) {
+            const trigger = hasGate ? "gate" : isFull ? "full" : "timeout";
+            minuteBatchesTotal.inc({ trigger });
             logger.debug(
-              `Minute batch flush: full batch (${due.length} video(s))`,
-            );
-          } else {
-            logger.debug(
-              `Minute batch flush: timeout (${due.length} video(s), ` +
-                `waited ${Math.round((Date.now() - earliestDueAt) / 1000)}s)`,
+              `Minute batch flush: ${trigger} (${batch.length} video(s))`,
             );
           }
 
-          await this.processBatch(due);
+          await this.processBatch(
+            [...listed, ...batch],
+            lists,
+            this.snapshotSamples.splice(0),
+          );
           // Immediately re-check — there may be more due videos.
           continue;
         }
 
-        // ── Not ready to flush — sleep until timeout or next due ──
-        const timeUntilTimeout =
-          BATCH_TIMEOUT_MS - (Date.now() - earliestDueAt);
-        const nextFutureDue = await this.db.getNextMinuteDueAt(passTime);
-
-        let sleepMs = timeUntilTimeout;
-        if (nextFutureDue) {
+        // ── Not ready to flush — sleep until the next thing to do ──
+        const nextDue = await this.db.getNextMinuteDueAt(passTime);
+        const now = Date.now();
+        const wakeAt = Math.min(
+          now + MAX_SLEEP_MS,
           // Zero or negative if it fell due while the queries ran.
-          sleepMs = Math.min(sleepMs, nextFutureDue.getTime() - Date.now());
-        }
-
-        sleepMs = Math.max(Math.min(sleepMs, MAX_SLEEP_MS), MIN_SLEEP_MS);
-        await cancellableSleep(sleepMs, signal);
+          nextDue?.getTime() ?? Number.POSITIVE_INFINITY,
+          listAccounts.length > 0
+            ? (step + 1) * LIST_PERIOD_MS
+            : Number.POSITIVE_INFINITY,
+          others.length > 0
+            ? earliestDueAt + BATCH_TIMEOUT_MS
+            : Number.POSITIVE_INFINITY,
+        );
+        await cancellableSleep(Math.max(wakeAt - now, MIN_SLEEP_MS), signal);
       } catch (error) {
         logger.error("Minute handler loop error:", error);
         await cancellableSleep(5_000, signal);
@@ -449,7 +507,6 @@ export class MinuteHandler {
   private async runWatchLaterController(signal: AbortSignal): Promise<void> {
     while (this.isRunning) {
       const startedAt = Date.now();
-      this.setHealthyWatchLaterAccounts(new Set());
       this.refusedWatchLaterChangeIds.clear();
       try {
         await this.runWatchLaterManagement(
@@ -460,6 +517,9 @@ export class MinuteHandler {
             shouldContinue: () => this.isRunning,
             onHealthyAccounts: (accountIds) =>
               this.setHealthyWatchLaterAccounts(accountIds),
+            onListSamples: (samples) => {
+              this.snapshotSamples.push(...samples);
+            },
             isAccountRateLimited: (accountId) =>
               this.isWatchLaterAccountRateLimited(accountId),
             onAccountRateLimited: (accountId) =>
@@ -472,6 +532,7 @@ export class MinuteHandler {
           },
         );
       } catch (error) {
+        this.setHealthyWatchLaterAccounts(new Set());
         logger.error("Watch-later management failed:", error);
       }
       const nextDelay = Math.max(0, 15 * 60_000 - (Date.now() - startedAt));
@@ -517,6 +578,8 @@ export class MinuteHandler {
   /**
    * Fetch valid stats for due videos, then persist samples that meet the
    * counter-aware minute policy and advance all remaining valid coverage.
+   * The lists of `lists` are read for them, and every other video they hold is
+   * compared with the same policy, as are those in `listSamples`.
    */
   async processBatch(
     due: {
@@ -524,16 +587,18 @@ export class MinuteHandler {
       lastView: bigint | null;
       watchLaterManagedAccountIds: bigint[];
     }[],
+    lists: readonly ListAccount[] = [],
+    listSamples: readonly VideoMinuteSample[] = [],
   ): Promise<number> {
-    if (due.length === 0) return 0;
+    if (due.length + lists.length + listSamples.length === 0) return 0;
     const endBatch = minuteBatchDurationSeconds.startTimer();
     const attemptStartedAt = new Date();
 
     const aids = due.map((d) => d.aid);
     let samples: VideoMinuteSample[] = [];
     const missingFromFavorite: FavoriteFallbackMissingAid[] = [];
+    const unrequested: VideoMinuteSample[] = [];
     try {
-      const accounts = this.accounts();
       const observedWatchLaterAccountIdsByAid = new Map(
         due.map(
           (item) =>
@@ -543,9 +608,8 @@ export class MinuteHandler {
       try {
         samples = await this.sampleVideoStats(aids, {
           batchSize: config.minute.batchSize,
-          toViewAccounts: accounts,
+          watchLaterLists: lists.map(({ account }) => account),
           observedWatchLaterAccountIdsByAid,
-          healthyWatchLaterAccountIds: this.healthyWatchLaterAccountIds,
           onWatchLaterToViewAccountFailure: (accountId) => {
             this.healthyWatchLaterAccountIds.delete(accountId);
           },
@@ -555,6 +619,9 @@ export class MinuteHandler {
           onFavoriteFallbackMissing: (missing) => {
             missingFromFavorite.push(...missing);
           },
+          onUnrequestedWatchLaterSamples: (samples) => {
+            unrequested.push(...samples);
+          },
         });
       } catch (error) {
         logger.error("Minute stats batch request failed:", error);
@@ -563,7 +630,7 @@ export class MinuteHandler {
         return aids.length;
       }
 
-      const changed: VideoMinuteSample[] = [];
+      const changed: PersistableVideoMinuteSample[] = [];
       const suppressedSamples: PersistableVideoMinuteSample[] = [];
       const samplesByAid = new Map<string, PersistableVideoMinuteSample>();
       const invalidAids = new Set<string>();
@@ -583,7 +650,7 @@ export class MinuteHandler {
 
       let previousSamples: Map<bigint, PersistableVideoMinuteSample>;
       try {
-        previousSamples = await this.db.getLatestVideoMinuteSamples(
+        previousSamples = await this.latestStoredSamples(
           [...samplesByAid]
             .filter(([key]) => !invalidAids.has(key))
             .map(([, sample]) => sample.aid),
@@ -607,11 +674,26 @@ export class MinuteHandler {
           !samplesByAid.has(aid.toString()) || invalidAids.has(aid.toString()),
       );
 
-      if (changed.length > 0) {
+      // The latest counters of each video that is not handled above.
+      const notDue = new Map(
+        [...listSamples, ...unrequested].map((sample) => [sample.aid, sample]),
+      );
+      for (const aid of aids) notDue.delete(aid);
+      const listChanged = await this.selectListSamples([...notDue.values()]);
+      // One insert, so its rows are locked in one AID-ordered pass.
+      const rows = [...changed, ...listChanged];
+
+      if (rows.length > 0) {
         try {
           const persisted =
-            await this.db.insertVideoMinuteSamplesWithGateCrossings(changed);
-          minuteSamplesTotal.inc({ outcome: "persisted" }, changed.length);
+            await this.db.insertVideoMinuteSamplesWithGateCrossings(rows);
+          for (const row of rows) this.latestStored.set(row.aid, row);
+          if (changed.length > 0) {
+            minuteSamplesTotal.inc({ outcome: "persisted" }, changed.length);
+          }
+          if (listChanged.length > 0) {
+            minuteSamplesTotal.inc({ outcome: "listed" }, listChanged.length);
+          }
           if (persisted.gateCrossingsError !== undefined) {
             logger.error(
               "Minute gate crossing lookup failed:",
@@ -630,9 +712,12 @@ export class MinuteHandler {
           }
         } catch (error) {
           logger.error("Minute sample write failed:", error);
-          minuteSamplesTotal.inc({ outcome: "failed" }, aids.length);
-          await this.db.advanceFailedMinuteVideos(aids, attemptStartedAt);
-          return aids.length;
+          // With only list rows lost, the due videos are handled as usual.
+          if (changed.length > 0) {
+            minuteSamplesTotal.inc({ outcome: "failed" }, aids.length);
+            await this.db.advanceFailedMinuteVideos(aids, attemptStartedAt);
+            return aids.length;
+          }
         }
       }
 
@@ -662,6 +747,54 @@ export class MinuteHandler {
       return aids.length;
     } finally {
       endBatch();
+    }
+  }
+
+  private async latestStoredSamples(
+    aids: bigint[],
+  ): Promise<Map<bigint, PersistableVideoMinuteSample>> {
+    const unknown = aids.filter((aid) => !this.latestStored.has(aid));
+    if (unknown.length > 0) {
+      const found = await this.db.getLatestVideoMinuteSamples(unknown);
+      for (const aid of unknown) {
+        this.latestStored.set(aid, found.get(aid) ?? null);
+      }
+    }
+    return new Map(
+      aids.flatMap((aid) => {
+        const sample = this.latestStored.get(aid);
+        return sample ? [[aid, sample] as const] : [];
+      }),
+    );
+  }
+
+  /** Of the list samples of videos that are not due, those to store. */
+  private async selectListSamples(
+    samples: VideoMinuteSample[],
+  ): Promise<PersistableVideoMinuteSample[]> {
+    if (samples.length === 0) return [];
+    try {
+      const comparable = await this.db.getComparableMinuteVideos(
+        samples.map((sample) => sample.aid),
+      );
+      const candidates = samples.filter(
+        (sample): sample is PersistableVideoMinuteSample =>
+          comparable.has(sample.aid) && isPersistableVideoMinuteSample(sample),
+      );
+      const latest = await this.latestStoredSamples(
+        candidates.map((sample) => sample.aid),
+      );
+      return candidates.filter((sample) => {
+        const previous = latest.get(sample.aid) ?? null;
+        return (
+          (previous === null || sample.time > previous.time) &&
+          shouldPersistMinuteSample(previous, sample)
+        );
+      });
+    } catch (error) {
+      // The due videos of this batch must not depend on the other ones.
+      logger.error("Listed minute sample lookup failed:", error);
+      return [];
     }
   }
 }

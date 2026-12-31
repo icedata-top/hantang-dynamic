@@ -431,6 +431,7 @@ test("due minute video decoding preserves the function Watch Later array", async
             near_gate: false,
             due_at: "2026-08-20T13:45:00.000Z",
             watch_later_managed_account_ids: ["3691008040634728"],
+            needs_seconds: false,
           },
         ],
       };
@@ -445,12 +446,13 @@ test("due minute video decoding preserves the function Watch Later array", async
       lastView: 10880n,
       nearGate: false,
       dueAt: now,
+      needsSeconds: false,
       watchLaterManagedAccountIds: [3691008040634728n],
     },
   ]);
   assert.match(
     queries[0]?.sql ?? "",
-    /due\.near_gate OR EXISTS \(\s*SELECT 1 FROM video_collection_state AS state\s+WHERE state\.aid = due\.aid AND state\.priority = 1\s*\) AS near_gate/,
+    /due\.near_gate OR state\.priority = 1 AS near_gate/,
   );
   assert.deepEqual(queries[0]?.values, [now, 50]);
 });

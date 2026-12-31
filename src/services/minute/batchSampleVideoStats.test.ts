@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { minuteFallbackResponseMissesTotal } from "../../metrics/registry";
-import {
-  batchSampleVideoStats,
-  selectWatchLaterRouting,
-} from "./batchSampleVideoStats";
+import { batchSampleVideoStats } from "./batchSampleVideoStats";
 
 function toViewResponse(aid: number) {
   return {
@@ -81,18 +78,6 @@ function observedFavoriteResponse(aids: bigint[]) {
   };
 }
 
-test("routing selects the smallest healthy positive UID only", () => {
-  const routing = selectWatchLaterRouting(
-    [1n, 2n],
-    new Map([
-      ["1", [-1n, 9n, 7n]],
-      ["2", [8n]],
-    ]),
-    new Set([7n, 9n]),
-  );
-  assert.deepEqual([...routing], [[7n, [1n]]]);
-});
-
 test("favorite proxy and direct fallback use one bounded attempt", async () => {
   const requests: Array<{
     source: string;
@@ -131,33 +116,20 @@ test("favorite proxy and direct fallback use one bounded attempt", async () => {
   assert.equal(samples.length, 1);
 });
 
-test("healthy selected UID covers its AID and never queries a larger UID", async () => {
-  let smallCalls = 0;
-  let largeCalls = 0;
+test("a video on both lists is covered once, without the batch API", async () => {
+  let listCalls = 0;
   let fallbackCalls = 0;
+  const list = (uid: string) => ({
+    uid,
+    toViewClient: {
+      async get() {
+        listCalls += 1;
+        return { data: toViewResponse(1) };
+      },
+    },
+  });
   const samples = await batchSampleVideoStats([1n], {
-    toViewAccounts: [
-      {
-        uid: "7",
-        toViewClient: {
-          async get() {
-            smallCalls += 1;
-            return { data: toViewResponse(1) };
-          },
-        },
-      },
-      {
-        uid: "9",
-        toViewClient: {
-          async get() {
-            largeCalls += 1;
-            return { data: toViewResponse(1) };
-          },
-        },
-      },
-    ],
-    observedWatchLaterAccountIdsByAid: new Map([["1", [-1n, 9n, 7n]]]),
-    healthyWatchLaterAccountIds: new Set([7n, 9n]),
+    watchLaterLists: [list("7"), list("8")],
     dependencies: {
       async fetchStatsBatch(aids) {
         fallbackCalls += 1;
@@ -165,17 +137,16 @@ test("healthy selected UID covers its AID and never queries a larger UID", async
       },
     },
   });
-  assert.equal(smallCalls, 1);
-  assert.equal(largeCalls, 0);
+  assert.equal(listCalls, 2);
   assert.equal(fallbackCalls, 0);
   assert.equal(samples.length, 1);
 });
 
-test("empty, sentinel, disabled, failed, missing, and duplicate coverage fall back exactly once", async () => {
+test("an incomplete list read sends every AID to the batch API exactly once", async () => {
   const fallbackBatches: bigint[][] = [];
   const samples = await batchSampleVideoStats([1n, 2n, 3n, 4n, 5n], {
     batchSize: 50,
-    toViewAccounts: [
+    watchLaterLists: [
       {
         uid: "7",
         toViewClient: {
@@ -188,14 +159,6 @@ test("empty, sentinel, disabled, failed, missing, and duplicate coverage fall ba
         },
       },
     ],
-    observedWatchLaterAccountIdsByAid: new Map([
-      ["1", []],
-      ["2", [-1n]],
-      ["3", [8n]],
-      ["4", [7n]],
-      ["5", [7n]],
-    ]),
-    healthyWatchLaterAccountIds: new Set([7n]),
     dependencies: {
       async fetchStatsBatch(aids) {
         fallbackBatches.push(aids);
@@ -214,7 +177,7 @@ test("To View -702 cools the account and sends its AIDs through configured fallb
 
   await batchSampleVideoStats(aids, {
     batchSize: 50,
-    toViewAccounts: [
+    watchLaterLists: [
       {
         uid: "7",
         toViewClient: {
@@ -227,7 +190,6 @@ test("To View -702 cools the account and sends its AIDs through configured fallb
     observedWatchLaterAccountIdsByAid: new Map(
       aids.map((aid) => [aid.toString(), [7n]]),
     ),
-    healthyWatchLaterAccountIds: new Set([7n]),
     onWatchLaterToViewAccountRateLimit(accountId) {
       cooled.push(accountId);
     },
@@ -303,7 +265,7 @@ test("timestamps To View and favorite samples when each response completes", asy
   const samples = await batchSampleVideoStats([1n, 2n, 3n], {
     batchSize: 1,
     now: () => completionTimes[completionIndex++] ?? new Date(0),
-    toViewAccounts: [
+    watchLaterLists: [
       {
         uid: "7",
         toViewClient: {
@@ -314,7 +276,6 @@ test("timestamps To View and favorite samples when each response completes", asy
       },
     ],
     observedWatchLaterAccountIdsByAid: new Map([["1", [7n]]]),
-    healthyWatchLaterAccountIds: new Set([7n]),
     dependencies: {
       async fetchStatsBatch(aids) {
         return favoriteResponse(aids);
@@ -468,59 +429,19 @@ test("favorite fallback records final request failures before rethrowing", async
   minuteFallbackResponseMissesTotal.reset();
 });
 
-test("a stale UID is not queried when current health is empty and falls back in fifty-item batches", async () => {
-  const aids = Array.from({ length: 50 }, (_, index) => BigInt(index + 1));
-  const fallbackBatches: bigint[][] = [];
-  let staleUidCalls = 0;
-  await batchSampleVideoStats(aids, {
-    batchSize: 50,
-    toViewAccounts: [
-      {
-        uid: "7",
-        toViewClient: {
-          async get() {
-            staleUidCalls += 1;
-            return { data: toViewResponse(1) };
-          },
-        },
-      },
-    ],
-    observedWatchLaterAccountIdsByAid: new Map(
-      aids.map((aid) => [aid.toString(), [7n]]),
-    ),
-    healthyWatchLaterAccountIds: new Set(),
-    dependencies: {
-      async fetchStatsBatch(batch) {
-        fallbackBatches.push(batch);
-        return favoriteResponse(batch);
-      },
-    },
-  });
-  assert.equal(staleUidCalls, 0);
-  assert.deepEqual(fallbackBatches, [aids]);
-});
-
 test("favorite fallback reports omitted AIDs with the Watch Later account whose list lacked them", async () => {
   const reported: Array<{
     aid: bigint;
     absentFromToViewAccountId: bigint | null;
   }>[] = [];
   const samples = await batchSampleVideoStats([1n, 2n, 3n, 4n], {
-    toViewAccounts: [
+    watchLaterLists: [
       {
         uid: "7",
         toViewClient: {
           async get() {
             // Account 7 lists aid 1 only; aid 2 was dropped from it.
             return { data: toViewResponse(1) };
-          },
-        },
-      },
-      {
-        uid: "9",
-        toViewClient: {
-          async get() {
-            return { data: { code: -702 } };
           },
         },
       },
@@ -531,7 +452,6 @@ test("favorite fallback reports omitted AIDs with the Watch Later account whose 
       ["3", []],
       ["4", [9n]],
     ]),
-    healthyWatchLaterAccountIds: new Set([7n, 9n]),
     onFavoriteFallbackMissing(missing) {
       reported.push(missing);
     },
@@ -563,7 +483,7 @@ test("a failed To View account does not imply its AIDs were removed", async () =
     absentFromToViewAccountId: bigint | null;
   }>[] = [];
   await batchSampleVideoStats([1n], {
-    toViewAccounts: [
+    watchLaterLists: [
       {
         uid: "7",
         toViewClient: {
@@ -574,7 +494,6 @@ test("a failed To View account does not imply its AIDs were removed", async () =
       },
     ],
     observedWatchLaterAccountIdsByAid: new Map([["1", [7n]]]),
-    healthyWatchLaterAccountIds: new Set([7n]),
     onFavoriteFallbackMissing(missing) {
       reported.push(missing);
     },
@@ -626,4 +545,29 @@ test("favorite fallback failures and malformed tuples are not reported as missin
   });
 
   assert.deepEqual(reported, []);
+});
+
+test("a To View read also reports the listed videos that were not requested", async () => {
+  const unrequested: bigint[] = [];
+  const list = [1, 2, 3].map((aid) => toViewResponse(aid).data.list[0]);
+  const samples = await batchSampleVideoStats([1n], {
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            return { data: { code: 0, data: { count: 3, list } } };
+          },
+        },
+      },
+    ],
+    onUnrequestedWatchLaterSamples: (others) => {
+      unrequested.push(...others.map((sample) => sample.aid));
+    },
+  });
+  assert.deepEqual(
+    samples.map((sample) => sample.aid),
+    [1n],
+  );
+  assert.deepEqual(unrequested, [2n, 3n]);
 });

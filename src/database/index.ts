@@ -110,6 +110,7 @@ import {
 } from "./users.js";
 import { getDailyCollectionCandidates } from "./videoDaily.js";
 import {
+  getComparableMinuteVideos,
   getLatestVideoMinuteSamples,
   insertVideoMinuteSamples,
   insertVideoMinuteSamplesWithGateCrossings,
@@ -623,7 +624,7 @@ export class Database {
   }
 
   public async selectDueMinuteVideos(
-    limit?: number,
+    limit?: number | null,
     now?: Date,
   ): Promise<
     {
@@ -631,6 +632,7 @@ export class Database {
       lastView: bigint | null;
       nearGate: boolean;
       dueAt: Date;
+      needsSeconds: boolean;
       watchLaterManagedAccountIds: bigint[];
     }[]
   > {
@@ -669,6 +671,10 @@ export class Database {
       this.ensurePool(),
       samples,
     );
+  }
+
+  public async getComparableMinuteVideos(aids: bigint[]): Promise<Set<bigint>> {
+    return getComparableMinuteVideos(this.ensurePool(), aids);
   }
 
   public async getLatestVideoMinuteSamples(

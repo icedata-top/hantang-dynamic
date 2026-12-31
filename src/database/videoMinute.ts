@@ -167,6 +167,7 @@ export async function getLatestVideoMinuteSamples(
   aids: bigint[],
 ): Promise<Map<bigint, PersistableVideoMinuteSample>> {
   if (aids.length === 0) return new Map();
+  // One index probe per video: DISTINCT ON would read its whole history.
   const result = await pool.query<{
     aid: string;
     time: Date;
@@ -178,12 +179,16 @@ export async function getLatestVideoMinuteSamples(
     share: number | null;
     like: number | null;
   }>(
-    `SELECT DISTINCT ON (aid)
-       aid, "time", coin, favorite, danmaku, "view", reply, share, "like"
-     FROM video_minute
-     WHERE aid = ANY($1::bigint[])
-       AND "view" IS NOT NULL
-     ORDER BY aid, "time" DESC`,
+    `SELECT requested.aid, latest.*
+     FROM unnest($1::bigint[]) AS requested(aid)
+     CROSS JOIN LATERAL (
+       SELECT "time", coin, favorite, danmaku, "view", reply, share, "like"
+       FROM video_minute
+       WHERE aid = requested.aid
+         AND "view" IS NOT NULL
+       ORDER BY "time" DESC
+       LIMIT 1
+     ) latest`,
     [aids.map((aid) => aid.toString())],
   );
 
@@ -206,4 +211,23 @@ export async function getLatestVideoMinuteSamples(
       ];
     }),
   );
+}
+
+/**
+ * Those of the videos whose list samples are compared: they have a collection
+ * state and are not marked deleted.
+ */
+export async function getComparableMinuteVideos(
+  pool: Pool,
+  aids: bigint[],
+): Promise<Set<bigint>> {
+  if (aids.length === 0) return new Set();
+  const result = await pool.query<{ aid: string }>(
+    `SELECT aid
+     FROM video_collection_state
+     WHERE aid = ANY($1::bigint[])
+       AND priority <> -1`,
+    [aids.map((aid) => aid.toString())],
+  );
+  return new Set(result.rows.map((row) => BigInt(row.aid)));
 }

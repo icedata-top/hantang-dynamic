@@ -36,6 +36,9 @@ function database(onSelect: () => void): MinuteDatabase {
     async getDesiredWatchLaterSet() {
       return [];
     },
+    async getComparableMinuteVideos() {
+      return new Set();
+    },
     async syncWatchLaterSnapshot() {
       return 0;
     },
@@ -267,38 +270,28 @@ test("startup sampling -702 waits for the next scheduled cycle before retry", as
   assert.deepEqual(rateLimitedAtCycleStart, [true, false]);
 });
 
-test("failed controller cycle clears prior routing health before minute sampling", async () => {
+test("the lists of the last scan are read during the next one, and none after it fails", async () => {
   const originalSetTimeout = globalThis.setTimeout;
   const controller = new AbortController();
-  const routedAccountIds: bigint[][] = [];
+  let duringScan: bigint[] = [];
   let cycles = 0;
   const handler = new MinuteHandler({
     database: database(() => {}),
     loadAccounts: () => [],
-    async sampleVideoStats(_aids, options) {
-      routedAccountIds.push([
-        ...(options?.healthyWatchLaterAccountIds ?? new Set()),
-      ]);
-      return [];
-    },
     async runWatchLaterManagement(_database, _accounts, _capacity, options) {
       cycles += 1;
       if (cycles === 1) {
         options?.onHealthyAccounts?.(new Set([7n]));
         return [];
       }
-      await handler.processBatch([
-        {
-          aid: 1n,
-          lastView: null,
-          watchLaterManagedAccountIds: [7n],
-        },
-      ]);
+      duringScan = [...healthy()];
       Reflect.set(handler, "isRunning", false);
       controller.abort();
       throw new Error("snapshot sync failed");
     },
   });
+  const healthy = () =>
+    Reflect.get(handler, "healthyWatchLaterAccountIds") as Set<bigint>;
   globalThis.setTimeout = ((callback: () => void) => {
     queueMicrotask(callback);
     return {} as NodeJS.Timeout;
@@ -312,7 +305,8 @@ test("failed controller cycle clears prior routing health before minute sampling
   } finally {
     globalThis.setTimeout = originalSetTimeout;
   }
-  assert.deepEqual(routedAccountIds, [[]]);
+  assert.deepEqual(duringScan, [7n]);
+  assert.deepEqual([...healthy()], []);
 });
 
 test("interval-1 videos leave as one batch every 75 seconds", async () => {
@@ -340,6 +334,7 @@ test("interval-1 videos leave as one batch every 75 seconds", async () => {
             lastView: null,
             nearGate: aid !== 4n,
             dueAt: new Date(due),
+            needsSeconds: false,
             watchLaterManagedAccountIds: [],
           }));
       },
@@ -413,6 +408,7 @@ for (const slowerVideoWaiting of [false, true]) {
               lastView: null,
               nearGate: aid === 1n,
               dueAt: new Date(time),
+              needsSeconds: false,
               watchLaterManagedAccountIds: [],
             }));
           // The query takes long enough for the shared time to pass.
@@ -533,6 +529,204 @@ test("partial favorite samples persist initially and advance suppressed observat
     ],
   );
   minuteSamplesTotal.reset();
+});
+
+for (const insertFails of [false, true]) {
+  test(`every listed video is compared with its latest stored sample${insertFails ? ", and losing those rows fails nothing" : ""}`, async () => {
+    const inserted: [bigint, number | undefined][] = [];
+    const suppressed: bigint[] = [];
+    const failed: bigint[] = [];
+    const lookups: bigint[][] = [];
+    const before = new Date("2026-08-18T00:08:00.000Z");
+    const scanAt = new Date("2026-08-18T00:09:00.000Z");
+    const readAt = new Date("2026-08-18T00:10:00.000Z");
+    const previous = (aid: bigint) => ({ aid, time: before, view: 110 });
+    const db: MinuteDatabase = {
+      ...database(() => {}),
+      async getComparableMinuteVideos(aids) {
+        // 4n is marked deleted.
+        return new Set(aids.filter((aid) => aid !== 4n));
+      },
+      async getLatestVideoMinuteSamples(aids) {
+        lookups.push(aids);
+        // 5n was never stored; 6n was stored after this counter was read.
+        return new Map(
+          aids
+            .filter((aid) => aid !== 5n)
+            .map((aid) => [
+              aid,
+              aid === 6n ? { ...previous(aid), time: readAt } : previous(aid),
+            ]),
+        );
+      },
+      async insertVideoMinuteSamplesWithGateCrossings(samples) {
+        if (insertFails) throw new Error("write failed");
+        inserted.push(
+          ...samples.map((s): [bigint, number | undefined] => [
+            s.aid,
+            s.view ?? undefined,
+          ]),
+        );
+        return { inserted: samples.length, gateCrossings: [] };
+      },
+      async advanceSuppressedMinuteSamples(samples) {
+        suppressed.push(...samples.map((sample) => sample.aid));
+        return samples.length;
+      },
+      async advanceFailedMinuteVideos(aids) {
+        failed.push(...aids);
+        return aids.length;
+      },
+    };
+    const handler = new MinuteHandler({
+      database: db,
+      loadAccounts: () => [],
+      async sampleVideoStats(aids, options) {
+        if (aids.length === 0) return [];
+        options?.onUnrequestedWatchLaterSamples?.([
+          { aid: 2n, time: readAt, view: 200 },
+          { aid: 3n, time: readAt, view: 111 },
+          { aid: 4n, time: readAt, view: 900 },
+          { aid: 5n, time: readAt, view: 3 },
+        ]);
+        return [{ aid: 1n, time: readAt, view: 111 }];
+      },
+    });
+
+    minuteSamplesTotal.reset();
+    // The samples of an earlier scan: the newer read of 2n wins, 1n is due.
+    await handler.processBatch(
+      [{ aid: 1n, lastView: 100n, watchLaterManagedAccountIds: [] }],
+      undefined,
+      [
+        { aid: 1n, time: scanAt, view: 900 },
+        { aid: 2n, time: scanAt, view: 500 },
+        { aid: 6n, time: scanAt, view: 900 },
+      ],
+    );
+
+    assert.deepEqual(
+      inserted.sort(([a], [b]) => Number(a - b)),
+      insertFails
+        ? []
+        : [
+            [2n, 200],
+            [5n, 3],
+          ],
+    );
+    assert.deepEqual(suppressed, [1n]);
+    assert.deepEqual(failed, []);
+    assert.deepEqual(lookups, [[1n], [2n, 6n, 3n, 5n]]);
+
+    if (!insertFails) {
+      // The stored rows are now compared with from memory: 2n rose by too
+      // little since its 200, 3n's 110 is still the latest, 5n's is now 3.
+      lookups.length = 0;
+      inserted.length = 0;
+      const later = new Date(readAt.getTime() + 75_000);
+      await handler.processBatch([], undefined, [
+        { aid: 2n, time: later, view: 201 },
+        { aid: 3n, time: later, view: 200 },
+        { aid: 5n, time: later, view: 60 },
+      ]);
+      assert.deepEqual(lookups, []);
+      assert.deepEqual(inserted, [
+        [3n, 200],
+        [5n, 60],
+      ]);
+    }
+    minuteSamplesTotal.reset();
+  });
+}
+
+test("the lists are read together every 75 seconds, and due videos on them wait", async () => {
+  const slotMs = 75_000;
+  const originalNow = Date.now;
+  const originalSetTimeout = globalThis.setTimeout;
+  const start =
+    Math.ceil(Date.parse("2026-12-28T00:00:00.000Z") / slotMs) * slotMs;
+  let now = start - 1_000;
+  const videos = [
+    // At interval 1 on each list and on none; on a list but near a gate.
+    { aid: 1n, lists: [7n], needsSeconds: false },
+    { aid: 2n, lists: [8n], needsSeconds: false },
+    { aid: 3n, lists: [], needsSeconds: false },
+    { aid: 4n, lists: [8n], needsSeconds: true },
+  ];
+  const dueAt = new Map<bigint, number>(videos.map((v) => [v.aid, start]));
+  const calls: { secs: number; lists: string[]; aids: bigint[] }[] = [];
+  const handler = new MinuteHandler({
+    database: {
+      ...database(() => {}),
+      async selectDueMinuteVideos() {
+        return videos
+          .filter((v) => (dueAt.get(v.aid) ?? 0) <= now)
+          .map((v) => ({
+            aid: v.aid,
+            lastView: null,
+            nearGate: true,
+            dueAt: new Date(dueAt.get(v.aid) ?? 0),
+            needsSeconds: v.needsSeconds,
+            watchLaterManagedAccountIds: v.lists,
+          }));
+      },
+      async getNextMinuteDueAt() {
+        const future = [...dueAt.values()].filter((due) => due > now);
+        return future.length > 0 ? new Date(Math.min(...future)) : null;
+      },
+    },
+    loadAccounts: () => [watchLaterAccount("8"), watchLaterAccount("7")],
+    async sampleVideoStats(aids, options) {
+      calls.push({
+        secs: (now - start) / 1000,
+        lists: (options?.watchLaterLists ?? []).map(({ uid }) => uid).sort(),
+        aids: [...aids].sort(),
+      });
+      for (const aid of aids) {
+        dueAt.set(
+          aid,
+          aid === 4n
+            ? now + 40_000
+            : start + (Math.floor((now - start) / slotMs) + 1) * slotMs,
+        );
+      }
+      if (calls.length === 6) Reflect.set(handler, "isRunning", false);
+      return [];
+    },
+  });
+  const publish = Reflect.get(handler, "setHealthyWatchLaterAccounts") as (
+    accountIds: ReadonlySet<bigint>,
+  ) => void;
+  publish.call(handler, new Set([7n, 8n]));
+  // The periods before the first one have been read.
+  Reflect.set(handler, "listStep", start / slotMs - 1);
+  Date.now = () => now;
+  globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    now += delay ?? 0;
+    queueMicrotask(callback);
+    return {} as NodeJS.Timeout;
+  }) as typeof setTimeout;
+  Reflect.set(handler, "isRunning", true);
+  try {
+    const run = Reflect.get(handler, "loop") as (
+      signal: AbortSignal,
+    ) => Promise<void>;
+    await run.call(handler, new AbortController().signal);
+  } finally {
+    Date.now = originalNow;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+
+  const together = ["7", "8"];
+  assert.deepEqual(calls, [
+    { secs: 0, lists: together, aids: [1n, 2n, 3n, 4n] },
+    // 4n cannot wait for the next read.
+    { secs: 40, lists: [], aids: [4n] },
+    { secs: 75, lists: together, aids: [1n, 2n, 3n] },
+    { secs: 80, lists: [], aids: [4n] },
+    { secs: 120, lists: [], aids: [4n] },
+    { secs: 150, lists: together, aids: [1n, 2n, 3n] },
+  ]);
 });
 
 test("new persisted gate crossings queue one recommendation source per video", async () => {
@@ -907,7 +1101,7 @@ test("a failed To View account is removed from subsequent batch routing", async 
     loadAccounts: () => [],
     async sampleVideoStats(_aids, options) {
       routedAccountIds.push([
-        ...(options?.healthyWatchLaterAccountIds ?? new Set()),
+        ...(Reflect.get(handler, "healthyWatchLaterAccountIds") as Set<bigint>),
       ]);
       calls += 1;
       if (calls === 1) {
@@ -938,7 +1132,7 @@ test("repeated -702 retries on the next cycle, then cools the account for 30 min
     loadAccounts: () => [],
     async sampleVideoStats(_aids, options) {
       routedAccountIds.push([
-        ...(options?.healthyWatchLaterAccountIds ?? new Set()),
+        ...(Reflect.get(handler, "healthyWatchLaterAccountIds") as Set<bigint>),
       ]);
       if (calls === 0 || calls === 2) {
         options?.onWatchLaterToViewAccountRateLimit?.(7n);
