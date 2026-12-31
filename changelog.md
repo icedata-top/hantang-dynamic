@@ -25,6 +25,8 @@ Upgrade notes:
 
 Changes:
 
+- Adds `processed_videos.always_admit` for videos admitted by hand: the content
+  rules never reject them again. See `docs/config/database.md`.
 - Treats an HTTP 412 answer to a logged-in account as risk control, like `-352`.
   Subtitle jobs then pause that account and go on with the next one instead of
   failing three times with `[object Object]`, and the tracker pauses instead of

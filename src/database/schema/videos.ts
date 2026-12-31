@@ -90,7 +90,36 @@ export async function initVideosSchema(pool: Pool): Promise<void> {
       ADD COLUMN IF NOT EXISTS cover43 VARCHAR,
       ADD COLUMN IF NOT EXISTS pid_v2 INTEGER,
       ADD COLUMN IF NOT EXISTS mission_id BIGINT,
-      ADD COLUMN IF NOT EXISTS tag_ids BIGINT[]
+      ADD COLUMN IF NOT EXISTS tag_ids BIGINT[],
+      ADD COLUMN IF NOT EXISTS always_admit BOOLEAN NOT NULL DEFAULT FALSE
+  `);
+
+  // A video marked always_admit was chosen by hand: the content rules of a
+  // refetch never reject it, on whichever path it is stored. One that comes
+  // back after a deleted mark is sampled again.
+  await pool.query(`
+    CREATE OR REPLACE FUNCTION fn_processed_video_always_admit()
+    RETURNS trigger AS $$
+    BEGIN
+      NEW.is_filtered := TRUE;
+      IF TG_OP = 'UPDATE' AND OLD.is_deleted IS TRUE AND NEW.is_deleted IS NOT TRUE THEN
+        UPDATE video_collection_state
+        SET priority = 0,
+            updated_at = now()
+        WHERE aid = NEW.aid
+          AND priority = -1;
+      END IF;
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+  `);
+  await pool.query(`
+    CREATE OR REPLACE TRIGGER trg_processed_videos_always_admit
+    BEFORE INSERT OR UPDATE ON processed_videos
+    FOR EACH ROW
+    WHEN (NEW.always_admit)
+    EXECUTE FUNCTION fn_processed_video_always_admit()
   `);
 
   await pool.query(`

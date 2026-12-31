@@ -84,6 +84,20 @@ or with an executable:
 The command commits updates in batches of 10,000. It is safe to interrupt and
 rerun because each pass selects only rows whose `mission_id` is still null.
 
+## Videos admitted by hand
+
+`processed_videos.always_admit` keeps a video that the content rules reject. A
+trigger stores such a row as passed (`is_filtered = true`) whatever a refetch,
+`/repair` or a later rule change decides, and re-enables sampling when the video
+comes back after a deleted mark. Setting the mark does not by itself re-enable a
+video that is already at priority `-1`:
+
+```sql
+UPDATE processed_videos SET always_admit = true WHERE aid = 170001;
+UPDATE video_collection_state SET priority = 0 WHERE aid = 170001 AND priority = -1;
+SELECT fn_refresh_video_collection_state_from_daily(ARRAY[170001]::bigint[]);
+```
+
 ## Monitoring whitelist
 
 Which videos are minute-monitored, and which related videos are admitted, is
