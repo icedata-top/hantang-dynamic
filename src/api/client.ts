@@ -65,6 +65,9 @@ enum ApiErrorResponseCode {
   IpBanned = 416, // IP has been banned
 }
 
+/** Bilibili's risk control also refuses with this status and an HTML page. */
+const RISK_CONTROL_HTTP_STATUS = 412;
+
 const ACCOUNT_REFUSAL_CODES: readonly number[] = [
   ApiErrorCode.NotLoggedIn,
   ApiErrorCode.CookieExpired,
@@ -129,7 +132,10 @@ export function isAccountAuthError(error: unknown): error is AccountAuthError {
   return error instanceof AccountAuthError;
 }
 
-/** Bilibili refused the request for risk-control reasons (code -352). */
+/**
+ * Bilibili refused the request for risk-control reasons: code -352, or HTTP 412
+ * on a client with a login.
+ */
 export function isRiskControlError(error: unknown): error is AccountAuthError {
   return (
     isAccountAuthError(error) && error.code === ApiErrorCode.RiskControlFailed
@@ -199,6 +205,29 @@ async function notifyAccountAuthFailureOnce(
   if (notifiedAccountAuthFailures.has(key)) return;
   notifiedAccountAuthFailures.add(key);
   await notifyWarning(message);
+}
+
+/** Report that risk control refused an account and build the error for it. */
+async function riskControlRefusal(
+  accountLabel: string,
+  httpStatus?: number,
+): Promise<AccountAuthError> {
+  const detail = httpStatus === undefined ? "" : ` (HTTP ${httpStatus})`;
+  logger.error(
+    `[account=${accountLabel}] Risk control failed${detail}; this account's requests are paused and will retry later.\n` +
+      `[account=${accountLabel}] 风控失败，该账号的请求已暂停，稍后自动重试。`,
+  );
+  await notifyAccountAuthFailureOnce(
+    accountLabel,
+    ApiErrorCode.RiskControlFailed,
+    `[account=${accountLabel}] Risk control failed${detail}; this account's requests are paused and retry automatically after a wait.\n` +
+      `[account=${accountLabel}] 风控失败，该账号的请求已暂停，等待一段时间后自动重试。`,
+  );
+  return new AccountAuthError(
+    ApiErrorCode.RiskControlFailed,
+    accountLabel,
+    `Risk control failed for account ${accountLabel}${detail}`,
+  );
 }
 
 function hostLabel(baseURL: string | undefined): string {
@@ -605,21 +634,7 @@ function createClient(
               new Error(`API Error: code ${response.data.code}`),
             );
           }
-          logger.error(
-            `[account=${accountLabel}] Risk control failed; this account's requests are paused and will retry later.\n` +
-              `[account=${accountLabel}] 风控失败，该账号的请求已暂停，稍后自动重试。`,
-          );
-          await notifyAccountAuthFailureOnce(
-            accountLabel,
-            response.data.code,
-            `[account=${accountLabel}] Risk control failed; this account's requests are paused and retry automatically after a wait.\n` +
-              `[account=${accountLabel}] 风控失败，该账号的请求已暂停，等待一段时间后自动重试。`,
-          );
-          throw new AccountAuthError(
-            response.data.code,
-            accountLabel,
-            `Risk control failed for account ${accountLabel}`,
-          );
+          throw await riskControlRefusal(accountLabel);
         }
 
         if ((response.config as RequestConfig).rawApiErrors) {
@@ -694,6 +709,9 @@ function createClient(
           ? `${error.code ?? "network error"}: ${error.message}`
           : `HTTP ${status}: ${error.message}`,
       );
+      if (status === RISK_CONTROL_HTTP_STATUS && !skipCookie) {
+        throw await riskControlRefusal(accountLabel, status);
+      }
       return Promise.reject({
         message: error.message,
         status,

@@ -41,6 +41,7 @@ type SubtitleTickOutcome =
   | "no_subtitle"
   | "failed"
   | "skipped_after_retry"
+  | "stopped"
   | "error";
 
 function cancellableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -74,7 +75,11 @@ function getSubtitleStyle(json: BiliSubtitleStyle): BiliSubtitleStyle {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  if (!error || typeof error !== "object") return String(error);
+  // The API client rejects a failed request with a plain object.
+  const { message, status, code } = error as Record<string, unknown>;
+  return `${message ?? "Request failed"} (status ${status}, code ${code})`;
 }
 
 export class SubtitleService {
@@ -320,6 +325,7 @@ export class SubtitleService {
     let anyManual = false;
     let anyAi = false;
     const subtitles: UpsertSubtitleInput[] = [];
+    let playerRequested = false;
 
     for (const page of view.pages) {
       let pageHasManual = await this.db.cidHasManualSubtitle(aid, page.cid);
@@ -328,6 +334,18 @@ export class SubtitleService {
       if (pageHasManual) {
         continue;
       }
+
+      // A video with hundreds of parts must not arrive as one burst, which
+      // risk control refuses.
+      if (playerRequested) {
+        const signal = this.abortController?.signal;
+        if (signal) {
+          await cancellableSleep(config.application.apiWaitTime, signal);
+          // The job stays pending and starts over after the restart.
+          if (signal.aborted) return "stopped";
+        }
+      }
+      playerRequested = true;
 
       const tracks = await fetchPlayerSubtitleTracks(
         this.account.playerClient,

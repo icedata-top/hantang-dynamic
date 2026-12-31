@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import { AccountAuthError } from "../api/client";
 import { config } from "../config";
 import type { AccountContext } from "../core/account";
+import { StateManager } from "../core/state";
 import { SubtitleService } from "./subtitle.service";
 
 const HOUR = 3600 * 1000;
@@ -15,7 +16,13 @@ type Answer = "ok" | "risk" | "logout";
  * bilibili answers each account's view request; time is driven by mocked
  * timers with one tick per hour.
  */
-function harness(t: TestContext, answer: (uid: string) => Answer) {
+function harness(
+  t: TestContext,
+  answer: (uid: string) => Answer,
+  /** The job's parts, and what a player request answers. */
+  parts = 0,
+  player: () => unknown = () => ({ data: { code: 0, data: {} } }),
+) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
   const warnings: string[] = [];
   t.mock.method(console, "warn", (...args: unknown[]) => {
@@ -24,11 +31,28 @@ function harness(t: TestContext, answer: (uid: string) => Answer) {
   t.mock.method(console, "error", () => {});
   t.mock.method(console, "info", () => {});
   t.mock.method(console, "log", () => {});
+  // Signing a player request must not fetch keys from bilibili.
+  t.mock.method(StateManager.prototype, "isWbiKeysValid", () => true);
+  t.mock.getter(StateManager.prototype, "imgKey", () => "a".repeat(32));
+  t.mock.getter(StateManager.prototype, "subKey", () => "b".repeat(32));
+
+  const playerRequests: number[] = [];
+  const pages = Array.from({ length: parts }, (_, i) => ({
+    cid: i + 1,
+    page: i + 1,
+    part: "",
+  }));
 
   const requests: { uid: string; at: number }[] = [];
   const account = (uid: string) =>
     ({
       uid,
+      playerClient: {
+        get: async () => {
+          playerRequests.push(Date.now());
+          return player();
+        },
+      },
       webInterfaceClient: {
         get: async () => {
           requests.push({ uid, at: Date.now() });
@@ -40,7 +64,7 @@ function harness(t: TestContext, answer: (uid: string) => Answer) {
             throw new AccountAuthError(-101, uid, "Not logged in");
           }
           return {
-            data: { code: 0, data: { aid: 42, bvid: "BV1job", pages: [] } },
+            data: { code: 0, data: { aid: 42, bvid: "BV1job", pages } },
           };
         },
       },
@@ -48,6 +72,7 @@ function harness(t: TestContext, answer: (uid: string) => Answer) {
 
   const jobsTaken: number[] = [];
   const failures: string[] = [];
+  const states: string[] = [];
   const service = new SubtitleService([account("1"), account("2")]);
   Reflect.set(service, "db", {
     selectNextSubtitleJob: async () => {
@@ -63,7 +88,11 @@ function harness(t: TestContext, answer: (uid: string) => Answer) {
       insertedManualCount: 0,
       insertedAiCount: 0,
     }),
-    updateSubtitleState: async () => {},
+    updateSubtitleState: async (_aid: bigint, state: string) => {
+      states.push(state);
+    },
+    cidHasManualSubtitle: async () => false,
+    cidHasAiSubtitle: async () => false,
   });
 
   const originalInterval = config.subtitle.fetchIntervalMs;
@@ -76,6 +105,8 @@ function harness(t: TestContext, answer: (uid: string) => Answer) {
   };
   return {
     service,
+    playerRequests,
+    states,
     requests,
     jobsTaken,
     failures,
@@ -198,6 +229,54 @@ test("a logged-out account is still disabled for good", async (t) => {
     assert.deepEqual(run.requestsOf("2"), [0, HOUR, 2 * HOUR]);
     assert.deepEqual(run.jobsTaken, [0, HOUR, 2 * HOUR]);
     assert.deepEqual(run.failures, []);
+  } finally {
+    await run.stop();
+  }
+});
+
+test("the parts of one job are requested apart, and a stop leaves the job pending", async (t) => {
+  const run = harness(t, () => "ok", 4);
+  const wait = config.application.apiWaitTime;
+  config.application.apiWaitTime = 1500;
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await run.start();
+  };
+  try {
+    await run.start();
+    assert.deepEqual(run.playerRequests, [0]);
+    await tick(1499);
+    assert.deepEqual(run.playerRequests, [0]);
+    await tick(1);
+    await tick(1500);
+    assert.deepEqual(run.playerRequests, [0, 1500, 3000]);
+    await run.stop();
+    assert.deepEqual(run.playerRequests, [0, 1500, 3000]);
+    assert.deepEqual(run.states, []);
+    assert.deepEqual(run.failures, []);
+  } finally {
+    config.application.apiWaitTime = wait;
+    await run.stop();
+  }
+});
+
+test("a failed request is recorded with its status and code", async (t) => {
+  const run = harness(
+    t,
+    () => "ok",
+    1,
+    () =>
+      Promise.reject({
+        message: "Request failed with status code 500",
+        status: 500,
+        code: 500,
+      }),
+  );
+  try {
+    await run.start();
+    assert.deepEqual(run.failures, [
+      "Request failed with status code 500 (status 500, code 500)",
+    ]);
   } finally {
     await run.stop();
   }
