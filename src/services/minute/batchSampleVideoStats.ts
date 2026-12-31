@@ -192,8 +192,8 @@ export async function batchSampleVideoStats(
   options?: {
     batchSize?: number;
     now?: () => Date;
-    /** The account whose To View list is read in this call, if any. */
-    watchLaterList?: ToViewRequestAccount;
+    /** The accounts whose To View lists are read in this call. */
+    watchLaterLists?: ToViewRequestAccount[];
     observedWatchLaterAccountIdsByAid?: ReadonlyMap<string, readonly bigint[]>;
     onWatchLaterToViewAccountFailure?(accountId: bigint): void;
     onWatchLaterToViewAccountRateLimit?(accountId: bigint): void;
@@ -215,36 +215,34 @@ export async function batchSampleVideoStats(
   const batchSize = options?.batchSize ?? config.minute.batchSize;
   const requestedAids = new Set(aids.map((aid) => aid.toString()));
   const samplesByAid = new Map<string, VideoMinuteSample>();
-  const toViewSamples: VideoMinuteSample[] = [];
+  // By AID, as a video can be on two lists for a while.
+  const toViewSamplesByAid = new Map<string, VideoMinuteSample>();
   const absentFromToViewAccountByAid = new Map<string, bigint>();
   const unrequestedByAid = new Map<string, VideoMinuteSample>();
 
-  const list = options?.watchLaterList;
-  if (list) {
-    const accountId = BigInt(list.uid);
+  const lists = options?.watchLaterLists ?? [];
+  if (lists.length > 0) {
     const toViewResult = await sampleWatchLaterToViewAccountsWithStatus(
-      [list],
-      [{ accountId }],
+      lists,
+      lists.map((list) => ({ accountId: BigInt(list.uid) })),
       now,
-      options.onWatchLaterToViewAccountRateLimit,
+      options?.onWatchLaterToViewAccountRateLimit,
     );
     for (const failedId of toViewResult.failedAccountIds) {
-      options.onWatchLaterToViewAccountFailure?.(failedId);
+      options?.onWatchLaterToViewAccountFailure?.(failedId);
     }
-    const fetchedSamples = toViewResult.samplesByAccountId.get(accountId);
-    for (const sample of fetchedSamples ?? []) {
-      const key = sample.aid.toString();
-      if (requestedAids.has(key)) toViewSamples.push(sample);
-      else unrequestedByAid.set(key, sample);
-    }
-    if (fetchedSamples !== undefined) {
+    for (const [accountId, fetchedSamples] of toViewResult.samplesByAccountId) {
+      const presentKeys = new Set<string>();
+      for (const sample of fetchedSamples) {
+        const key = sample.aid.toString();
+        presentKeys.add(key);
+        if (requestedAids.has(key)) toViewSamplesByAid.set(key, sample);
+        else unrequestedByAid.set(key, sample);
+      }
       // The account's complete list was read; AIDs it was thought to hold and
       // lacks are no longer in that Watch Later list.
-      const presentKeys = new Set(
-        toViewSamples.map((sample) => sample.aid.toString()),
-      );
       for (const key of requestedAids) {
-        const listed = options.observedWatchLaterAccountIdsByAid?.get(key);
+        const listed = options?.observedWatchLaterAccountIdsByAid?.get(key);
         if (listed?.includes(accountId) && !presentKeys.has(key)) {
           absentFromToViewAccountByAid.set(key, accountId);
         }
@@ -256,7 +254,9 @@ export async function batchSampleVideoStats(
     options?.onUnrequestedWatchLaterSamples?.([...unrequestedByAid.values()]);
   }
 
-  const coverage = partitionMinuteSamplingCoverage(aids, toViewSamples);
+  const coverage = partitionMinuteSamplingCoverage(aids, [
+    ...toViewSamplesByAid.values(),
+  ]);
   for (const sample of coverage.toViewSamples) {
     if (requestedAids.has(sample.aid.toString())) {
       samplesByAid.set(sample.aid.toString(), sample);

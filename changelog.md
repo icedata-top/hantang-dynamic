@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- Reads each Watch Later list every 75 s, the accounts spread over that time,
-  instead of once for every due batch. Due videos on a list wait for its next
-  read; the batch API samples the rest.
+- Reads the Watch Later lists together every 75 s, when videos at interval 1
+  fall due, instead of once for every due batch. Due videos on a list wait for
+  the next read; the batch API samples the rest.
 - Compares every video of every list read with its latest stored sample and
   stores it by the usual rule, due or not. Before, only due videos were kept.
   These rows are counted as

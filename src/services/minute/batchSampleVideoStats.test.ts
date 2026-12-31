@@ -116,19 +116,20 @@ test("favorite proxy and direct fallback use one bounded attempt", async () => {
   assert.equal(samples.length, 1);
 });
 
-test("a listed AID is covered by the list read without the batch API", async () => {
+test("a video on both lists is covered once, without the batch API", async () => {
   let listCalls = 0;
   let fallbackCalls = 0;
-  const samples = await batchSampleVideoStats([1n], {
-    watchLaterList: {
-      uid: "7",
-      toViewClient: {
-        async get() {
-          listCalls += 1;
-          return { data: toViewResponse(1) };
-        },
+  const list = (uid: string) => ({
+    uid,
+    toViewClient: {
+      async get() {
+        listCalls += 1;
+        return { data: toViewResponse(1) };
       },
     },
+  });
+  const samples = await batchSampleVideoStats([1n], {
+    watchLaterLists: [list("7"), list("8")],
     dependencies: {
       async fetchStatsBatch(aids) {
         fallbackCalls += 1;
@@ -136,7 +137,7 @@ test("a listed AID is covered by the list read without the batch API", async () 
       },
     },
   });
-  assert.equal(listCalls, 1);
+  assert.equal(listCalls, 2);
   assert.equal(fallbackCalls, 0);
   assert.equal(samples.length, 1);
 });
@@ -145,15 +146,19 @@ test("an incomplete list read sends every AID to the batch API exactly once", as
   const fallbackBatches: bigint[][] = [];
   const samples = await batchSampleVideoStats([1n, 2n, 3n, 4n, 5n], {
     batchSize: 50,
-    watchLaterList: {
-      uid: "7",
-      toViewClient: {
-        async get() {
-          const item = toViewResponse(4).data.list[0];
-          return { data: { code: 0, data: { count: 2, list: [item, item] } } };
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            const item = toViewResponse(4).data.list[0];
+            return {
+              data: { code: 0, data: { count: 2, list: [item, item] } },
+            };
+          },
         },
       },
-    },
+    ],
     dependencies: {
       async fetchStatsBatch(aids) {
         fallbackBatches.push(aids);
@@ -172,14 +177,16 @@ test("To View -702 cools the account and sends its AIDs through configured fallb
 
   await batchSampleVideoStats(aids, {
     batchSize: 50,
-    watchLaterList: {
-      uid: "7",
-      toViewClient: {
-        async get() {
-          return { data: { code: -702 } };
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            return { data: { code: -702 } };
+          },
         },
       },
-    },
+    ],
     observedWatchLaterAccountIdsByAid: new Map(
       aids.map((aid) => [aid.toString(), [7n]]),
     ),
@@ -258,14 +265,16 @@ test("timestamps To View and favorite samples when each response completes", asy
   const samples = await batchSampleVideoStats([1n, 2n, 3n], {
     batchSize: 1,
     now: () => completionTimes[completionIndex++] ?? new Date(0),
-    watchLaterList: {
-      uid: "7",
-      toViewClient: {
-        async get() {
-          return { data: toViewResponse(1) };
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            return { data: toViewResponse(1) };
+          },
         },
       },
-    },
+    ],
     observedWatchLaterAccountIdsByAid: new Map([["1", [7n]]]),
     dependencies: {
       async fetchStatsBatch(aids) {
@@ -426,15 +435,17 @@ test("favorite fallback reports omitted AIDs with the Watch Later account whose 
     absentFromToViewAccountId: bigint | null;
   }>[] = [];
   const samples = await batchSampleVideoStats([1n, 2n, 3n, 4n], {
-    watchLaterList: {
-      uid: "7",
-      toViewClient: {
-        async get() {
-          // Account 7 lists aid 1 only; aid 2 was dropped from it.
-          return { data: toViewResponse(1) };
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            // Account 7 lists aid 1 only; aid 2 was dropped from it.
+            return { data: toViewResponse(1) };
+          },
         },
       },
-    },
+    ],
     observedWatchLaterAccountIdsByAid: new Map([
       ["1", [7n]],
       ["2", [7n]],
@@ -472,14 +483,16 @@ test("a failed To View account does not imply its AIDs were removed", async () =
     absentFromToViewAccountId: bigint | null;
   }>[] = [];
   await batchSampleVideoStats([1n], {
-    watchLaterList: {
-      uid: "7",
-      toViewClient: {
-        async get() {
-          throw new Error("network down");
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            throw new Error("network down");
+          },
         },
       },
-    },
+    ],
     observedWatchLaterAccountIdsByAid: new Map([["1", [7n]]]),
     onFavoriteFallbackMissing(missing) {
       reported.push(missing);
@@ -538,14 +551,16 @@ test("a To View read also reports the listed videos that were not requested", as
   const unrequested: bigint[] = [];
   const list = [1, 2, 3].map((aid) => toViewResponse(aid).data.list[0]);
   const samples = await batchSampleVideoStats([1n], {
-    watchLaterList: {
-      uid: "7",
-      toViewClient: {
-        async get() {
-          return { data: { code: 0, data: { count: 3, list } } };
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            return { data: { code: 0, data: { count: 3, list } } };
+          },
         },
       },
-    },
+    ],
     onUnrequestedWatchLaterSamples: (others) => {
       unrequested.push(...others.map((sample) => sample.aid));
     },

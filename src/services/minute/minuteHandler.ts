@@ -36,9 +36,9 @@ const MIN_SLEEP_MS = 100;
 /** Non-gate videos wait at most this long before being flushed. */
 const BATCH_TIMEOUT_MS = 30_000;
 /**
- * Each Watch Later list is read once in this time, the accounts spread evenly
- * over it. It is how often Bilibili renews view counts and how often videos at
- * interval 1 fall due.
+ * Every Watch Later list is read once at each multiple of this time. It is how
+ * often Bilibili renews view counts, and videos at interval 1 fall due at these
+ * times.
  */
 const LIST_PERIOD_MS = 75_000;
 export const WATCH_LATER_RATE_LIMIT_COOLDOWN_MS = 30 * 60_000;
@@ -129,7 +129,7 @@ export class MinuteHandler {
   private watchLaterManagementPromise: Promise<void> | null = null;
   private readonly healthyWatchLaterAccountIds = new Set<bigint>();
   private watchLaterCycle = 0;
-  /** The last step whose list was read; each account has a step per period. */
+  /** The last period in which the lists were read. */
   private listStep = 0;
   /**
    * Latest stored sample of the videos seen so far, null without one. Every
@@ -383,14 +383,13 @@ export class MinuteHandler {
     return false;
   }
 
-  /** The accounts whose lists take turns on the grid. */
+  /** The accounts whose lists are read. */
   private listAccounts(): ListAccount[] {
     return this.accounts()
       .filter(
         (account) => account.enableWatchLater && /^\d+$/.test(account.uid),
       )
-      .map((account) => ({ accountId: BigInt(account.uid), account }))
-      .sort((left, right) => (left.accountId < right.accountId ? -1 : 1));
+      .map((account) => ({ accountId: BigInt(account.uid), account }));
   }
 
   /**
@@ -412,8 +411,9 @@ export class MinuteHandler {
   /**
    * Main loop with batch-accumulation.
    *
-   * Each Watch Later list is read every 75 s; due videos on a list wait for it
-   * (see {@link waitsForList}). The other due videos go to the batch API.
+   * The Watch Later lists are read together every 75 s; due videos on a list
+   * wait for that (see {@link waitsForList}). The other due videos go to the
+   * batch API.
    *
    * Of those, non-gate videos are held until one of three flush triggers fires:
    *   1. A near-gate or interval-1 video appears among the due set
@@ -432,23 +432,19 @@ export class MinuteHandler {
         const passTime = new Date(Date.now());
         const due = await this.db.selectDueMinuteVideos(null, passTime);
 
-        const lists = this.listAccounts();
-        // The first account's steps fall on the interval-1 grid.
-        const stepMs = LIST_PERIOD_MS / Math.max(lists.length, 1);
-        const step = Math.floor(passTime.getTime() / stepMs);
-        const turn =
-          lists.length > 0 && step > this.listStep
-            ? lists[step % lists.length]
-            : undefined;
-        const list =
-          turn && this.healthyWatchLaterAccountIds.has(turn.accountId)
-            ? turn
-            : undefined;
-        const listed = list
-          ? due.filter((d) =>
-              d.watchLaterManagedAccountIds.includes(list.accountId),
-            )
-          : [];
+        const step = Math.floor(passTime.getTime() / LIST_PERIOD_MS);
+        const listAccounts = this.listAccounts();
+        const lists =
+          step > this.listStep
+            ? listAccounts.filter(({ accountId }) =>
+                this.healthyWatchLaterAccountIds.has(accountId),
+              )
+            : [];
+        const listed = due.filter((d) =>
+          lists.some(({ accountId }) =>
+            d.watchLaterManagedAccountIds.includes(accountId),
+          ),
+        );
         const taken = new Set(listed);
         const others = due.filter(
           (d) => !taken.has(d) && !this.waitsForList(d),
@@ -461,8 +457,8 @@ export class MinuteHandler {
         const waitedLongEnough = Date.now() - earliestDueAt >= BATCH_TIMEOUT_MS;
         const flush = hasGate || isFull || waitedLongEnough;
 
-        if (flush || list || this.snapshotSamples.length > 0) {
-          if (list) this.listStep = step;
+        if (flush || lists.length > 0 || this.snapshotSamples.length > 0) {
+          if (lists.length > 0) this.listStep = step;
           const batch = flush
             ? others.slice(0, config.minute.claimBatchSize)
             : [];
@@ -476,7 +472,7 @@ export class MinuteHandler {
 
           await this.processBatch(
             [...listed, ...batch],
-            list,
+            lists,
             this.snapshotSamples.splice(0),
           );
           // Immediately re-check — there may be more due videos.
@@ -490,7 +486,9 @@ export class MinuteHandler {
           now + MAX_SLEEP_MS,
           // Zero or negative if it fell due while the queries ran.
           nextDue?.getTime() ?? Number.POSITIVE_INFINITY,
-          lists.length > 0 ? (step + 1) * stepMs : Number.POSITIVE_INFINITY,
+          listAccounts.length > 0
+            ? (step + 1) * LIST_PERIOD_MS
+            : Number.POSITIVE_INFINITY,
           others.length > 0
             ? earliestDueAt + BATCH_TIMEOUT_MS
             : Number.POSITIVE_INFINITY,
@@ -578,8 +576,8 @@ export class MinuteHandler {
   /**
    * Fetch valid stats for due videos, then persist samples that meet the
    * counter-aware minute policy and advance all remaining valid coverage.
-   * With `list`, that account's list is read for them, and every other video it
-   * holds is compared with the same policy, as are those in `listSamples`.
+   * The lists of `lists` are read for them, and every other video they hold is
+   * compared with the same policy, as are those in `listSamples`.
    */
   async processBatch(
     due: {
@@ -587,10 +585,10 @@ export class MinuteHandler {
       lastView: bigint | null;
       watchLaterManagedAccountIds: bigint[];
     }[],
-    list?: ListAccount,
+    lists: readonly ListAccount[] = [],
     listSamples: readonly VideoMinuteSample[] = [],
   ): Promise<number> {
-    if (due.length === 0 && !list && listSamples.length === 0) return 0;
+    if (due.length + lists.length + listSamples.length === 0) return 0;
     const endBatch = minuteBatchDurationSeconds.startTimer();
     const attemptStartedAt = new Date();
 
@@ -608,7 +606,7 @@ export class MinuteHandler {
       try {
         samples = await this.sampleVideoStats(aids, {
           batchSize: config.minute.batchSize,
-          watchLaterList: list?.account,
+          watchLaterLists: lists.map(({ account }) => account),
           observedWatchLaterAccountIdsByAid,
           onWatchLaterToViewAccountFailure: (accountId) => {
             this.healthyWatchLaterAccountIds.delete(accountId);

@@ -636,7 +636,7 @@ for (const insertFails of [false, true]) {
   });
 }
 
-test("each list is read every 75 seconds, and due videos on it wait", async () => {
+test("the lists are read together every 75 seconds, and due videos on them wait", async () => {
   const slotMs = 75_000;
   const originalNow = Date.now;
   const originalSetTimeout = globalThis.setTimeout;
@@ -644,14 +644,14 @@ test("each list is read every 75 seconds, and due videos on it wait", async () =
     Math.ceil(Date.parse("2026-12-28T00:00:00.000Z") / slotMs) * slotMs;
   let now = start - 1_000;
   const videos = [
-    // At interval 1 on each list; on none; on a list but near a gate.
+    // At interval 1 on each list and on none; on a list but near a gate.
     { aid: 1n, lists: [7n], needsSeconds: false },
     { aid: 2n, lists: [8n], needsSeconds: false },
     { aid: 3n, lists: [], needsSeconds: false },
     { aid: 4n, lists: [8n], needsSeconds: true },
   ];
   const dueAt = new Map<bigint, number>(videos.map((v) => [v.aid, start]));
-  const calls: { secs: number; list: string | null; aids: bigint[] }[] = [];
+  const calls: { secs: number; lists: string[]; aids: bigint[] }[] = [];
   const handler = new MinuteHandler({
     database: {
       ...database(() => {}),
@@ -676,16 +676,18 @@ test("each list is read every 75 seconds, and due videos on it wait", async () =
     async sampleVideoStats(aids, options) {
       calls.push({
         secs: (now - start) / 1000,
-        list: options?.watchLaterList?.uid ?? null,
+        lists: (options?.watchLaterLists ?? []).map(({ uid }) => uid).sort(),
         aids: [...aids].sort(),
       });
       for (const aid of aids) {
         dueAt.set(
           aid,
-          start + (Math.floor((now - start) / slotMs) + 1) * slotMs,
+          aid === 4n
+            ? now + 40_000
+            : start + (Math.floor((now - start) / slotMs) + 1) * slotMs,
         );
       }
-      if (calls.length === 5) Reflect.set(handler, "isRunning", false);
+      if (calls.length === 6) Reflect.set(handler, "isRunning", false);
       return [];
     },
   });
@@ -693,8 +695,8 @@ test("each list is read every 75 seconds, and due videos on it wait", async () =
     accountIds: ReadonlySet<bigint>,
   ) => void;
   publish.call(handler, new Set([7n, 8n]));
-  // The steps before the first one have been read.
-  Reflect.set(handler, "listStep", start / (slotMs / 2) - 1);
+  // The periods before the first one have been read.
+  Reflect.set(handler, "listStep", start / slotMs - 1);
   Date.now = () => now;
   globalThis.setTimeout = ((callback: () => void, delay?: number) => {
     now += delay ?? 0;
@@ -712,13 +714,15 @@ test("each list is read every 75 seconds, and due videos on it wait", async () =
     globalThis.setTimeout = originalSetTimeout;
   }
 
+  const together = ["7", "8"];
   assert.deepEqual(calls, [
-    // 2n waits for account 8, half a period later; 3n and 4n cannot wait.
-    { secs: 0, list: "7", aids: [1n, 3n, 4n] },
-    { secs: 37.5, list: "8", aids: [2n] },
-    { secs: 75, list: "7", aids: [1n, 3n, 4n] },
-    { secs: 112.5, list: "8", aids: [2n] },
-    { secs: 150, list: "7", aids: [1n, 3n, 4n] },
+    { secs: 0, lists: together, aids: [1n, 2n, 3n, 4n] },
+    // 4n cannot wait for the next read.
+    { secs: 40, lists: [], aids: [4n] },
+    { secs: 75, lists: together, aids: [1n, 2n, 3n] },
+    { secs: 80, lists: [], aids: [4n] },
+    { secs: 120, lists: [], aids: [4n] },
+    { secs: 150, lists: together, aids: [1n, 2n, 3n] },
   ]);
 });
 

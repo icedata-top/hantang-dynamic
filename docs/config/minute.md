@@ -153,12 +153,11 @@ data.
 
 ## List reads
 
-Each enabled account's Watch Later list is read once every 75 seconds, which is
-how often Bilibili renews view counts. The accounts are spread evenly over that
-time: with two, one list is read on the interval-1 grid and the other half a
-period later. The turn of an account that is not healthy is left out. Nothing
-else triggers a read except the snapshot-health scan of each reconciliation
-cycle.
+The Watch Later lists of all enabled accounts are read together every 75
+seconds, which is how often Bilibili renews view counts, at the shared times of
+interval `1` (see [below](#shared-departure-at-interval-1)). An account that is
+not healthy is left out. Nothing else triggers a read except the snapshot-health
+scan of each reconciliation cycle.
 
 Every video in every read, the scan's included, is compared with its latest
 stored sample, whether it is due or not, and stored by the rule every sample
@@ -167,7 +166,7 @@ changed and 15 minutes have passed. Videos marked deleted and videos without a
 collection state are left out. A stored row changes the interval as after any
 stored sample. A video that is not due and not stored is left as it was.
 
-A due video on a list waits for that list's next read. It goes to the batch API
+A due video on a list waits for the next read. It goes to the batch API
 instead when
 
 - it is on no healthy list, or
@@ -187,9 +186,8 @@ fall due earlier; after that sample it returns to the shared times.
 Due videos for the batch API normally wait up to 30 seconds to fill a batch.
 When a video at interval `1` or close to a view gate is among them, they are all
 sampled at once, in batches of up to `claim_batch_size` videos. Those on a Watch
-Later list are sampled when it is read (see [List reads](#list-reads)): at the
-shared time for the first account's list, and a part of the period later for the
-others.
+Later list are sampled when the lists are read (see [List reads](#list-reads)),
+which includes each of these shared times.
 
 ## Fields
 
