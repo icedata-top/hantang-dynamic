@@ -46,7 +46,7 @@ export interface BiliFavoriteResponse {
 
 /**
  * A requested AID that a *successful* favorite fallback response left out.
- * `absentFromToViewAccountId` is set when the AID was routed to a Watch Later
+ * `absentFromToViewAccountId` is set when the AID belonged to the Watch Later
  * account whose complete To View list was read and did not contain it.
  */
 export interface FavoriteFallbackMissingAid {
@@ -70,28 +70,6 @@ interface FavoriteRequestClient {
       metadata: { silent: true };
     },
   ): Promise<{ data: BiliFavoriteResponse }>;
-}
-
-export function selectWatchLaterRouting(
-  aids: readonly bigint[],
-  observedAccountIdsByAid: ReadonlyMap<string, readonly bigint[]>,
-  healthyAccountIds: ReadonlySet<bigint>,
-): Map<bigint, bigint[]> {
-  const selected = new Map<bigint, bigint[]>();
-  const seen = new Set<string>();
-  for (const aid of aids) {
-    const key = aid.toString();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const accountId = [...(observedAccountIdsByAid.get(key) ?? [])]
-      .filter((id) => id > 0n && healthyAccountIds.has(id))
-      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))[0];
-    if (accountId === undefined) continue;
-    const accountAids = selected.get(accountId) ?? [];
-    accountAids.push(aid);
-    selected.set(accountId, accountAids);
-  }
-  return selected;
 }
 
 function toMinuteSample(
@@ -214,9 +192,9 @@ export async function batchSampleVideoStats(
   options?: {
     batchSize?: number;
     now?: () => Date;
-    toViewAccounts?: ToViewRequestAccount[];
+    /** The account whose To View list is read in this call, if any. */
+    watchLaterList?: ToViewRequestAccount;
     observedWatchLaterAccountIdsByAid?: ReadonlyMap<string, readonly bigint[]>;
-    healthyWatchLaterAccountIds?: ReadonlySet<bigint>;
     onWatchLaterToViewAccountFailure?(accountId: bigint): void;
     onWatchLaterToViewAccountRateLimit?(accountId: bigint): void;
     /**
@@ -241,40 +219,33 @@ export async function batchSampleVideoStats(
   const absentFromToViewAccountByAid = new Map<string, bigint>();
   const unrequestedByAid = new Map<string, VideoMinuteSample>();
 
-  const routing = selectWatchLaterRouting(
-    aids,
-    options?.observedWatchLaterAccountIdsByAid ?? new Map(),
-    options?.healthyWatchLaterAccountIds ?? new Set(),
-  );
-  if (options?.toViewAccounts && routing.size > 0) {
+  const list = options?.watchLaterList;
+  if (list) {
+    const accountId = BigInt(list.uid);
     const toViewResult = await sampleWatchLaterToViewAccountsWithStatus(
-      options.toViewAccounts,
-      [...routing.keys()].map((accountId) => ({ accountId })),
+      [list],
+      [{ accountId }],
       now,
       options.onWatchLaterToViewAccountRateLimit,
     );
-    for (const accountId of toViewResult.failedAccountIds) {
-      options.onWatchLaterToViewAccountFailure?.(accountId);
+    for (const failedId of toViewResult.failedAccountIds) {
+      options.onWatchLaterToViewAccountFailure?.(failedId);
     }
-    for (const [accountId, accountAids] of routing) {
-      const fetchedSamples = toViewResult.samplesByAccountId.get(accountId);
-      const accountAidKeys = new Set(accountAids.map((aid) => aid.toString()));
-      const routedSamples = (fetchedSamples ?? []).filter((sample) =>
-        accountAidKeys.has(sample.aid.toString()),
-      );
-      toViewSamples.push(...routedSamples);
-      if (fetchedSamples === undefined) continue;
-      for (const sample of fetchedSamples) {
-        const key = sample.aid.toString();
-        if (!requestedAids.has(key)) unrequestedByAid.set(key, sample);
-      }
-      // The account's complete list was read; AIDs it lacks are no longer
-      // in that Watch Later list.
+    const fetchedSamples = toViewResult.samplesByAccountId.get(accountId);
+    for (const sample of fetchedSamples ?? []) {
+      const key = sample.aid.toString();
+      if (requestedAids.has(key)) toViewSamples.push(sample);
+      else unrequestedByAid.set(key, sample);
+    }
+    if (fetchedSamples !== undefined) {
+      // The account's complete list was read; AIDs it was thought to hold and
+      // lacks are no longer in that Watch Later list.
       const presentKeys = new Set(
-        routedSamples.map((sample) => sample.aid.toString()),
+        toViewSamples.map((sample) => sample.aid.toString()),
       );
-      for (const key of accountAidKeys) {
-        if (!presentKeys.has(key)) {
+      for (const key of requestedAids) {
+        const listed = options.observedWatchLaterAccountIdsByAid?.get(key);
+        if (listed?.includes(accountId) && !presentKeys.has(key)) {
           absentFromToViewAccountByAid.set(key, accountId);
         }
       }

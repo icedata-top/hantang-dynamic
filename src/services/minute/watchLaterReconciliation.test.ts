@@ -184,7 +184,7 @@ test("invalid snapshots are unhealthy and publish no routing membership", async 
     },
   );
   assert.equal(synced, 0);
-  assert.deepEqual(healthy, [[], []]);
+  assert.deepEqual(healthy, [[]]);
 });
 
 test("sync failure excludes only that account from published routing health", async () => {
@@ -204,7 +204,7 @@ test("sync failure excludes only that account from published routing health", as
       },
     },
   );
-  assert.deepEqual(healthy, [[], [8n]]);
+  assert.deepEqual(healthy, [[8n]]);
 });
 
 test("deadline reached while paced prevents the next POST and leaves only snapshot state", async () => {
@@ -398,7 +398,7 @@ test("a refused change stops only that account's changes for the cycle", async (
   );
   assert.deepEqual([...refused], [7n]);
   assert.deepEqual(readLimited, []);
-  assert.deepEqual(healthy, [[], [7n, 8n]]);
+  assert.deepEqual(healthy, [[7n, 8n]]);
   assert.match(
     String(warn.mock.calls[0]?.arguments[0]),
     /account 7: add of av1 refused \(code -702\)/,

@@ -3,6 +3,7 @@ import {
   watchLaterEnabledAccounts,
   watchLaterReconciliationsTotal,
 } from "../../metrics/registry";
+import type { CompleteVideoMinuteTuple } from "../../types/models/minute";
 import { sleep } from "../../utils/datetime";
 import { logger } from "../../utils/logger";
 import { ToViewRateLimitError } from "./toview";
@@ -56,6 +57,8 @@ export interface WatchLaterManagementOptions {
   delay?: Delay;
   now?(): number;
   onHealthyAccounts?(accountIds: ReadonlySet<bigint>): void;
+  /** The counters each list read of the scan brought. */
+  onListSamples?(samples: CompleteVideoMinuteTuple[]): void;
   isAccountRateLimited?(accountId: bigint): boolean;
   onAccountRateLimited?(accountId: bigint): void;
   onAccountRecovered?(accountId: bigint): void;
@@ -261,7 +264,6 @@ export async function runAutomaticWatchLaterManagement(
     return undefined;
   };
   try {
-    options.onHealthyAccounts?.(new Set());
     const enabledById = new Map<bigint, WatchLaterAccountContext>();
     for (const account of accounts) {
       const id = accountId(account);
@@ -297,6 +299,7 @@ export async function runAutomaticWatchLaterManagement(
         cycleOutcome = afterFetch;
         return [];
       }
+      if (snapshot) options.onListSamples?.(snapshot.samples);
       if (!snapshot || options.isAccountRateLimited?.(id)) continue;
       try {
         await database.syncWatchLaterSnapshot(

@@ -20,7 +20,6 @@ import type {
 } from "../types/models/database.js";
 import type {
   DailyCollectionCandidate,
-  EarlyMinuteSampleBaseline,
   PersistableVideoMinuteSample,
   VideoMinuteSample,
 } from "../types/models/minute.js";
@@ -109,7 +108,7 @@ import {
 } from "./users.js";
 import { getDailyCollectionCandidates } from "./videoDaily.js";
 import {
-  getEarlyMinuteSampleBaselines,
+  getComparableMinuteVideos,
   getLatestVideoMinuteSamples,
   insertVideoMinuteSamples,
   insertVideoMinuteSamplesWithGateCrossings,
@@ -644,7 +643,7 @@ export class Database {
   }
 
   public async selectDueMinuteVideos(
-    limit?: number,
+    limit?: number | null,
     now?: Date,
   ): Promise<
     {
@@ -652,6 +651,7 @@ export class Database {
       lastView: bigint | null;
       nearGate: boolean;
       dueAt: Date;
+      needsSeconds: boolean;
       watchLaterManagedAccountIds: bigint[];
     }[]
   > {
@@ -692,10 +692,8 @@ export class Database {
     );
   }
 
-  public async getEarlyMinuteSampleBaselines(
-    aids: bigint[],
-  ): Promise<Map<bigint, EarlyMinuteSampleBaseline>> {
-    return getEarlyMinuteSampleBaselines(this.ensurePool(), aids);
+  public async getComparableMinuteVideos(aids: bigint[]): Promise<Set<bigint>> {
+    return getComparableMinuteVideos(this.ensurePool(), aids);
   }
 
   public async getLatestVideoMinuteSamples(

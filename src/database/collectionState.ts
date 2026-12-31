@@ -125,10 +125,14 @@ export async function getNextMinuteDueAt(
  * `nearGate` marks the videos that must be sampled without waiting for a
  * fuller batch: those near a view gate and those at interval 1, which all fall
  * due at the same time.
+ * `needsSeconds` marks those that cannot wait for their Watch Later list: due
+ * less than 75 s after the last sample and off the shared schedule, as a video
+ * close to a view gate is.
+ * A `limit` of null selects every due video.
  */
 export async function selectDueMinuteVideos(
   pool: Pool,
-  limit = 50,
+  limit: number | null = 50,
   now = new Date(),
 ): Promise<
   {
@@ -136,17 +140,25 @@ export async function selectDueMinuteVideos(
     lastView: bigint | null;
     nearGate: boolean;
     dueAt: Date;
+    needsSeconds: boolean;
     watchLaterManagedAccountIds: bigint[];
   }[]
 > {
   const result = await pool.query(
     `SELECT due.aid, due.last_view,
-       due.near_gate OR EXISTS (
-         SELECT 1 FROM video_collection_state AS state
-         WHERE state.aid = due.aid AND state.priority = 1
-       ) AS near_gate,
+       due.near_gate OR state.priority = 1 AS near_gate,
+       COALESCE(
+         due.due_at > state.last_minute_success_at
+         AND due.due_at - state.last_minute_success_at < interval '75 seconds'
+         AND due.due_at <> fn_video_collection_next_due_at(
+           due.aid, state.priority, due.due_at
+         ),
+         false
+       ) AS needs_seconds,
        due.due_at, due.watch_later_managed_account_ids
-     FROM fn_select_due_minute_videos($1, $2) AS due`,
+     FROM fn_select_due_minute_videos($1, $2) AS due
+     JOIN video_collection_state AS state ON state.aid = due.aid
+     ORDER BY due.due_at, due.aid`,
     [now, limit],
   );
   return result.rows.map((row: Record<string, unknown>) => ({
@@ -157,6 +169,7 @@ export async function selectDueMinuteVideos(
         : BigInt(row.last_view as string | number),
     nearGate: row.near_gate as boolean,
     dueAt: new Date(row.due_at as string | number),
+    needsSeconds: row.needs_seconds as boolean,
     watchLaterManagedAccountIds: Array.isArray(
       row.watch_later_managed_account_ids,
     )

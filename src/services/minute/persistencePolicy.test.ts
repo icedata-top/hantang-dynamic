@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PersistableVideoMinuteSample } from "../../types/models/minute";
-import {
-  shouldPersistEarlyMinuteSample,
-  shouldPersistMinuteSample,
-} from "./persistencePolicy";
+import { shouldPersistMinuteSample } from "./persistencePolicy";
 
 const previous: PersistableVideoMinuteSample = {
   aid: 1n,
@@ -116,53 +113,6 @@ test("complete tuples retain supplied-counter persistence behavior", () => {
       time: new Date("2026-08-18T00:15:00.000Z"),
       coin: 2,
     }),
-    true,
-  );
-});
-
-const options = {
-  targetDeltaPerSample: 100,
-  targetDeltaLower: 50,
-  targetDeltaUpper: 200,
-  minPositivePriority: 1,
-  maxPositivePriority: 720,
-};
-
-test("a video that is not due is stored when its gain asks for half its interval", () => {
-  const stored = (
-    priority: number,
-    view: number,
-    seconds: number,
-    neverSampled = false,
-  ) =>
-    shouldPersistEarlyMinuteSample(
-      { priority, neverSampled, previous },
-      sample({
-        view,
-        time: new Date(previous.time.getTime() + seconds * 1000),
-      }),
-      options,
-    );
-
-  // 200 views in 100 s ask for a sample every minute.
-  assert.equal(stored(60, 300, 100), true);
-  assert.equal(stored(2, 300, 100), true);
-  assert.equal(stored(1, 300, 100), false);
-  // The same gain within one refresh of the counter proves nothing.
-  assert.equal(stored(60, 300, 74), false);
-  // 60 views in 600 s ask for 17 minutes: enough for 60, not for 30.
-  assert.equal(stored(60, 160, 600), true);
-  assert.equal(stored(30, 160, 600), false);
-  // Too small a gain to be stored at all.
-  assert.equal(stored(720, 140, 100), false);
-  // The first sample of a video does not wait for a span or a gain.
-  assert.equal(stored(60, 300, 10, true), true);
-  assert.equal(
-    shouldPersistEarlyMinuteSample(
-      { priority: 60, neverSampled: true, previous: null },
-      sample(),
-      options,
-    ),
     true,
   );
 });

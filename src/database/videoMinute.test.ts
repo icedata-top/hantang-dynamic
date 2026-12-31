@@ -67,8 +67,8 @@ test("latest minute batch lookup returns partial rows with nullable counters", a
     like: null,
   });
   assert.equal(samples.has(42n), false);
-  assert.match(query, /SELECT DISTINCT ON \(aid\)/);
-  assert.match(query, /WHERE aid = ANY\(\$1::bigint\[\]\)/);
+  assert.match(query, /FROM unnest\(\$1::bigint\[\]\) AS requested\(aid\)/);
+  assert.match(query, /ORDER BY "time" DESC\s+LIMIT 1/);
   assert.doesNotMatch(query, /favorite IS NOT NULL/);
   assert.deepEqual(values, [["9007199254740993", "42"]]);
 });

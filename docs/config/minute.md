@@ -57,12 +57,12 @@ Minute sampling and the first Watch Later reconciliation start independently.
 The supported topology is one running application client for each database.
 That client may load multiple Bilibili accounts.
 
-At the start of every reconciliation cycle, sampling uses the existing
-favorite/history fallback until all enabled accounts have completed their
-snapshot-health scan. A snapshot is healthy only when the To View response is
-complete and valid and contains at most 1,000 items. Healthy snapshots update
-the observed account membership and available `pid_v2` metadata before the
-healthy account set is published to minute sampling.
+Every reconciliation cycle starts with a snapshot-health scan of all enabled
+accounts. A snapshot is healthy only when the To View response is complete and
+valid and contains at most 1,000 items. Healthy snapshots update the observed
+account membership and available `pid_v2` metadata before the healthy account
+set is published to minute sampling. Until then sampling uses the lists of the
+previous scan; after a failed cycle, and before the first scan, it uses none.
 
 The client assigns at most 980 target videos to each healthy account, leaving 20
 Watch Later slots free. A target video stays on the healthy account whose list
@@ -107,19 +107,18 @@ When authoritative video detail handling confirms deletion or unavailability,
 an existing active row is made inactive with `priority = -1` and no next due
 time. Positive-priority minute and Watch Later selection queries exclude it.
 
-For every minute batch, a due AID is covered by a complete current To View
-seven-counter tuple or is sent once through the existing favorite-resource
-path in `batch_size` chunks. Watch Later assignment and reconciliation state
-do not remove AIDs from that fallback. If a healthy account's To View request
-fails during sampling, the account is removed from To View routing until the
-next snapshot-health scan; uncovered AIDs use the fallback. A `-702` answer to
-a list read removes that account from routing for the current reconciliation
-cycle. The next 15-minute cycle retries it. A repeated `-702` then starts a
-30-minute cooldown that skips intervening cycles. A later successful
-snapshot-health scan clears the rate-limit state and restores the account. A
-`-702` answer to a list change never does this: after an addition it stops
-changes on that account until the next cycle, after a delete only its deletes
-until the quota starts again. Its list is still read and sampled. In the live
+A due video that does not wait for a list is sent once through the existing
+favorite-resource path in `batch_size` chunks. Watch Later assignment and
+reconciliation state do not remove AIDs from that fallback. If a To View read
+fails, the due AIDs of that call use the fallback and the account is removed
+from the list reads until the next snapshot-health scan. A `-702` answer to a
+list read removes that account for the current reconciliation cycle. The next
+15-minute cycle retries it. A repeated `-702` then starts a 30-minute cooldown
+that skips intervening cycles. A later successful snapshot-health scan clears
+the rate-limit state and restores the account. A `-702` answer to a list change
+never does this: after an addition it stops changes on that account until the
+next cycle, after a delete only its deletes until the quota starts again. Its
+list is still read and sampled. In the live
 favorite response, `cnt_info` supplies `collect`, `play`, `danmaku`, and
 `reply`; `play` is required for a usable sample. The AID and supplied counters
 may be JSON numbers or decimal strings and are normalized exactly. Optional
@@ -152,21 +151,31 @@ would gain `target_delta_per_sample` views at that rate, within
 The next daily refresh replaces the result with the priority from the daily
 data.
 
-## Samples from reads before the due time
+## List reads
 
-A Watch Later read returns the counters of the account's whole list, whichever
-due videos it was made for. A listed video that is being sampled but is not due
-is stored from such a read in two cases:
+Each enabled account's Watch Later list is read once every 75 seconds, which is
+how often Bilibili renews view counts. The accounts are spread evenly over that
+time: with two, one list is read on the interval-1 grid and the other half a
+period later. The turn of an account that is not healthy is left out. Nothing
+else triggers a read except the snapshot-health scan of each reconciliation
+cycle.
 
-- It has never been sampled.
-- At least 75 seconds have passed since its latest stored sample, and the gain
-  since then asks for half its interval or less.
+Every video in every read, the scan's included, is compared with its latest
+stored sample, whether it is due or not, and stored by the rule every sample
+follows: the views reach another hundred, rise by more than 50, or a counter
+changed and 15 minutes have passed. Videos marked deleted and videos without a
+collection state are left out. A stored row changes the interval as after any
+stored sample. A video that is not due and not stored is left as it was.
 
-The sample must also pass the rule every sample passes to be stored: the views
-reach another hundred, rise by more than 50, or a counter changed and 15 minutes
-have passed. Its interval then changes as after any stored sample, so it halves
-at most once for each of these rows. No request is made for them, and videos
-that are not stored are left as they were.
+A due video on a list waits for that list's next read. It goes to the batch API
+instead when
+
+- it is on no healthy list, or
+- it was due less than 75 seconds after its last sample and off the shared
+  schedule, as a video close to a view gate is.
+
+A list that turns out not to hold a due video sends it to the batch API in the
+same pass.
 
 ## Shared departure at interval 1
 
@@ -175,9 +184,12 @@ Bilibili updates view counters about every 75 seconds, so a video at interval
 whatever second their last sample was taken in. A video close to a view gate can
 fall due earlier; after that sample it returns to the shared times.
 
-Due videos normally wait up to 30 seconds to fill a batch. When a video at
-interval `1` or close to a view gate is due, the whole due set is sampled at
-once, in batches of up to `claim_batch_size` videos.
+Due videos for the batch API normally wait up to 30 seconds to fill a batch.
+When a video at interval `1` or close to a view gate is among them, they are all
+sampled at once, in batches of up to `claim_batch_size` videos. Those on a Watch
+Later list are sampled when it is read (see [List reads](#list-reads)): at the
+shared time for the first account's list, and a part of the period later for the
+others.
 
 ## Fields
 
@@ -241,7 +253,7 @@ The minute and Watch Later metrics use bounded outcome labels:
 
 - `bili_tracker_minute_samples_total{outcome="persisted"}` counts valid
   observations inserted into `video_minute`.
-- `bili_tracker_minute_samples_total{outcome="early"}` counts rows inserted from
+- `bili_tracker_minute_samples_total{outcome="listed"}` counts rows inserted from
   Watch Later reads for videos that were not due.
 - `bili_tracker_minute_samples_total{outcome="suppressed"}` counts valid
   observations omitted from sparse minute history while the latest observation
