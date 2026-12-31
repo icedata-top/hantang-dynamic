@@ -13,8 +13,10 @@ import { logger } from "../utils/logger";
 import {
   createAccountToViewClient,
   isAccountAuthError,
+  isRiskControlError,
   isTransportFailureError,
   missingResourceReason,
+  playerClient,
   type RequestConfig,
 } from "./client";
 
@@ -251,6 +253,49 @@ test("raw API mode preserves account authentication and risk-control errors", as
         (error: unknown) => isAccountAuthError(error) && error.code === code,
       );
     }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("HTTP 412 is a risk-control refusal for a client with a login", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "hantang-api-412-"));
+  const state = new StateManager(join(directory, "state.json"));
+  state.updateTicket("test-ticket", Math.floor(Date.now() / 1000) + 7200);
+  const client = createAccountToViewClient(
+    new CookieJar(),
+    join(directory, "cookies.txt"),
+    state,
+    "blocked-account",
+  );
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "error", () => {});
+  const adapter: AxiosAdapter = async (request) => {
+    throw new AxiosError(
+      "Request failed with status code 412",
+      "ERR_BAD_REQUEST",
+      request,
+      {},
+      {
+        config: request,
+        data: "<html></html>",
+        headers: {},
+        status: 412,
+        statusText: "Precondition Failed",
+      },
+    );
+  };
+  try {
+    await assert.rejects(client.get("/web", { adapter }), (error: unknown) =>
+      isRiskControlError(error),
+    );
+    // Without a login there is no account to pause.
+    await assert.rejects(
+      playerClient.get("/wbi/v2", { adapter }),
+      (error: unknown) =>
+        !isAccountAuthError(error) &&
+        (error as { status?: number }).status === 412,
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

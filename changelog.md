@@ -25,6 +25,13 @@ Upgrade notes:
 
 Changes:
 
+- Treats an HTTP 412 answer to a logged-in account as risk control, like `-352`.
+  Subtitle jobs then pause that account and go on with the next one instead of
+  failing three times with `[object Object]`, and the tracker pauses instead of
+  retrying at once.
+- Waits `api_wait_time` between the part requests of one subtitle job, so a video
+  with hundreds of parts no longer sends them as one burst.
+- Records a failed subtitle request with its status and code.
 - Reads the Watch Later lists together every 75 s, when videos at interval 1
   fall due, instead of once for every due batch. Due videos on a list wait for
   the next read; the batch API samples the rest.
