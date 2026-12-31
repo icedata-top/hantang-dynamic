@@ -57,6 +57,7 @@ async function synchronize(observed: bigint[], changed: string[]) {
     7n,
     observed,
     [{ aid: 1n, pidV2: 22 }],
+    [{ aid: 1n, tidV2: 2022 }],
   );
   return queries;
 }
@@ -72,6 +73,12 @@ test("complete snapshots synchronize one UID without creating remote-only state"
   );
   assert.equal(sql[0], "BEGIN");
   assert.ok(enrichmentIndex > 0);
+  assert.deepEqual(queries[enrichmentIndex]?.values, [
+    ["1"],
+    [22],
+    [null],
+    [2022],
+  ]);
   assert.ok(enrichmentIndex < membershipIndex);
   assert.equal(sql[sql.length - 1], "COMMIT");
   assert.doesNotMatch(sql.join("\n"), /INSERT/);

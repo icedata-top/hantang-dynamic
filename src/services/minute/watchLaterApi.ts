@@ -43,6 +43,7 @@ export interface WatchLaterSnapshot {
   aids: Set<string>;
   samples: CompleteVideoMinuteTuple[];
   pidV2Metadata: Array<{ aid: bigint; pidV2: number }>;
+  tidV2Metadata: Array<{ aid: bigint; tidV2: number }>;
 }
 
 const WATCH_LATER_MEMBERSHIP_CAPACITY = 1_000;
@@ -123,6 +124,7 @@ export async function fetchWatchLaterSnapshot(
     aids: new Set(snapshot.samples.map((sample) => sample.aid.toString())),
     samples: snapshot.samples,
     pidV2Metadata: snapshot.pidV2Metadata,
+    tidV2Metadata: snapshot.tidV2Metadata,
   };
 }
 
