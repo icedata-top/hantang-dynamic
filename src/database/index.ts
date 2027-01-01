@@ -695,7 +695,12 @@ export class Database {
     targetCount: number,
     listedAids: readonly bigint[],
   ): Promise<bigint[]> {
-    return getDesiredWatchLaterSet(this.ensurePool(), targetCount, listedAids);
+    return getDesiredWatchLaterSet(
+      this.ensurePool(),
+      targetCount,
+      listedAids,
+      config.minute.bootstrapPriority,
+    );
   }
 
   public async syncWatchLaterSnapshot(

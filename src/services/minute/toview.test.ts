@@ -50,6 +50,10 @@ test("To View fetches once per account with one bounded attempt", async () => {
       [100n, []],
       [200n, []],
     ]),
+    unsampledAidsByAccountId: new Map([
+      [100n, []],
+      [200n, []],
+    ]),
   });
   assert.equal(requestCount, 2);
   assert.deepEqual(requestOptions, [
@@ -92,6 +96,7 @@ test("To View rejects an incomplete response before sampling", async () => {
   assert.deepEqual(result, {
     failedAccountIds: [100n],
     samplesByAccountId: new Map(),
+    unsampledAidsByAccountId: new Map(),
   });
 });
 

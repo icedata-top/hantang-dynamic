@@ -6,7 +6,8 @@ export type WatchLaterAction = "add" | "delete";
 /**
  * The target set: 2/5 by newest publish date, then 3/5 by shortest sampling
  * interval among the others, videos at 60 minutes or less before all slower
- * ones.
+ * ones, and of those the measured ones before the ones still at the trial's
+ * `trialPriority`.
  * A video in `listedAids` (on a list now) leaves only for a clearly more urgent
  * one, so changes of the interval do not swap videos every cycle. Among the
  * newest it is ranked as if its age were half, at 60 minutes or less as if its
@@ -18,6 +19,7 @@ export async function getDesiredWatchLaterSet(
   pool: Pool,
   targetCount: number,
   listedAids: readonly bigint[],
+  trialPriority: number,
 ): Promise<bigint[]> {
   const result = await pool.query<{ aid: string }>(
     `WITH newest_candidates AS (
@@ -55,6 +57,9 @@ export async function getDesiredWatchLaterSet(
      priority_candidates AS (
        SELECT aid,
               priority > 60 AS slow,
+              -- No growth figure yet: the trial's placeholder interval.
+              daily_delta_source = 'bootstrap' AND priority = $3
+                AS unmeasured,
               priority * CASE
                 WHEN aid = ANY($2::bigint[]) THEN 1
                 WHEN priority <= 60 THEN 2
@@ -69,19 +74,20 @@ export async function getDesiredWatchLaterSet(
            FROM rolling_candidates
            WHERE rolling_candidates.aid = state.aid
          )
-       ORDER BY slow ASC, priority_order ASC, unlisted ASC, aid ASC
+       ORDER BY slow ASC, unmeasured ASC, priority_order ASC, unlisted ASC,
+                aid ASC
        LIMIT ($1 * 3 / 5)
      )
-     SELECT aid, 0 AS section, slow, priority_order, unlisted,
+     SELECT aid, 0 AS section, slow, unmeasured, priority_order, unlisted,
             NULL::bigint AS pubdate_order
      FROM priority_candidates
      UNION ALL
-     SELECT aid, 1 AS section, FALSE AS slow, 0 AS priority_order,
-            FALSE AS unlisted, pubdate_order
+     SELECT aid, 1 AS section, FALSE AS slow, FALSE AS unmeasured,
+            0 AS priority_order, FALSE AS unlisted, pubdate_order
      FROM rolling_candidates
-     ORDER BY section ASC, slow ASC, priority_order ASC, unlisted ASC,
-              pubdate_order DESC NULLS LAST, aid ASC`,
-    [targetCount, listedAids.map(String)],
+     ORDER BY section ASC, slow ASC, unmeasured ASC, priority_order ASC,
+              unlisted ASC, pubdate_order DESC NULLS LAST, aid ASC`,
+    [targetCount, listedAids.map(String), trialPriority],
   );
 
   return result.rows.map((row) => BigInt(row.aid));

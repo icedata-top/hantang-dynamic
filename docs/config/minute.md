@@ -76,7 +76,8 @@ above an account's 980, go to the account with the most free places.
 
 The target is two fifths the newest videos and three fifths those with the
 shortest sampling interval among the others, videos at 60 minutes or less before
-all slower ones. A video that a healthy account already lists leaves only for a
+all slower ones. Of those, videos with a growth figure come before videos still
+at `bootstrap_priority`, so new ones on trial take the places left. A video that a healthy account already lists leaves only for a
 clearly more urgent one: in the newest part it is ranked as if it were half as
 old, at 60 minutes or less as if its interval were half, and above 60 minutes an
 unlisted video has to be 8 times as urgent. A listed video is compared every

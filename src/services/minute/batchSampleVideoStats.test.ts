@@ -477,6 +477,35 @@ test("favorite fallback reports omitted AIDs with the Watch Later account whose 
   ]);
 });
 
+test("a listed video without counters is not reported as dropped from its list", async () => {
+  const reported: Array<{ absentFromToViewAccountId: bigint | null }> = [];
+  const response = toViewResponse(1);
+  for (const item of response.data.list) item.stat.aid = 0;
+  await batchSampleVideoStats([1n], {
+    watchLaterLists: [
+      {
+        uid: "7",
+        toViewClient: {
+          async get() {
+            return { data: response };
+          },
+        },
+      },
+    ],
+    observedWatchLaterAccountIdsByAid: new Map([["1", [7n]]]),
+    onFavoriteFallbackMissing(missing) {
+      reported.push(...missing);
+    },
+    dependencies: {
+      async fetchStatsBatch() {
+        return favoriteResponse([]);
+      },
+    },
+  });
+
+  assert.deepEqual(reported, [{ aid: 1n, absentFromToViewAccountId: null }]);
+});
+
 test("a failed To View account does not imply its AIDs were removed", async () => {
   const reported: Array<{
     aid: bigint;

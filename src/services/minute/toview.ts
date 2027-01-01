@@ -42,6 +42,8 @@ export interface ToViewRequestAccount extends ToViewAccountIdentity {
 export interface ToViewSamplesResult {
   failedAccountIds: bigint[];
   samplesByAccountId: ReadonlyMap<bigint, CompleteVideoMinuteTuple[]>;
+  /** Videos on a list that was read, without a sample. */
+  unsampledAidsByAccountId: ReadonlyMap<bigint, bigint[]>;
 }
 
 export class ToViewRateLimitError extends Error {
@@ -139,6 +141,7 @@ export async function sampleWatchLaterToViewAccountsWithStatus(
   );
   const failedAccountIds: bigint[] = [];
   const samplesByAccountId = new Map<bigint, CompleteVideoMinuteTuple[]>();
+  const unsampledAidsByAccountId = new Map<bigint, bigint[]>();
 
   for (const account of selectedAccounts) {
     let snapshot: ToViewValidationResult | null = null;
@@ -155,8 +158,11 @@ export async function sampleWatchLaterToViewAccountsWithStatus(
       continue;
     }
     const id = accountId(account);
-    if (id !== null) samplesByAccountId.set(id, snapshot.samples);
+    if (id !== null) {
+      samplesByAccountId.set(id, snapshot.samples);
+      unsampledAidsByAccountId.set(id, snapshot.unsampledAids);
+    }
   }
 
-  return { failedAccountIds, samplesByAccountId };
+  return { failedAccountIds, samplesByAccountId, unsampledAidsByAccountId };
 }

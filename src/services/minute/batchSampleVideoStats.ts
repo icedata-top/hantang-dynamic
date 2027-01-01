@@ -232,7 +232,10 @@ export async function batchSampleVideoStats(
       options?.onWatchLaterToViewAccountFailure?.(failedId);
     }
     for (const [accountId, fetchedSamples] of toViewResult.samplesByAccountId) {
-      const presentKeys = new Set<string>();
+      // A listed video without counters is on the list all the same.
+      const presentKeys = new Set(
+        toViewResult.unsampledAidsByAccountId.get(accountId)?.map(String),
+      );
       for (const sample of fetchedSamples) {
         const key = sample.aid.toString();
         presentKeys.add(key);
