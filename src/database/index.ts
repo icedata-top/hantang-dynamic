@@ -79,6 +79,7 @@ import {
   getNextMinuteDueAt,
   refreshVideoCollectionStateFromDaily,
   selectDueMinuteVideos,
+  startVideoCollection,
 } from "./collectionState.js";
 import { getCollectionWhitelist } from "./collectionWhitelist.js";
 import { getCachedForwardBvid, saveDynamic } from "./dynamics.js";
@@ -374,8 +375,8 @@ export class Database {
   }
 
   /**
-   * Persist a processed video. The processed_videos trigger, not this call,
-   * decides whether the video is monitored.
+   * Persist a processed video. Monitoring follows through the processed_videos
+   * trigger, not this call.
    */
   public async markVideoProcessedWithCollectionState(
     video: VideoData,
@@ -392,6 +393,11 @@ export class Database {
     items: ReadonlyArray<ProcessedVideoBatchItem>,
   ): Promise<number> {
     return markVideosProcessedWithCollectionState(this.ensurePool(), items);
+  }
+
+  /** Called for videos that were just written to `video_static`. */
+  public async startVideoCollection(aids: bigint[]): Promise<number> {
+    return startVideoCollection(this.ensurePool(), aids);
   }
 
   /** Values currently listed in the database whitelist for one kind. */

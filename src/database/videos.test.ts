@@ -111,10 +111,6 @@ function releaseCall(calls: QueryCall[]) {
   );
   assert.ok(index < writeIndex);
   assert.match(calls[index].sql, /AND priority = -1/);
-  assert.match(
-    calls[index].sql,
-    /monitor_source IS DISTINCT FROM 'whitelist_excluded'/,
-  );
   return calls[index].values?.[0];
 }
 

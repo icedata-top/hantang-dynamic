@@ -43,6 +43,21 @@ export async function refreshVideoCollectionStateFromDaily(
   return Number(result.rows[0]?.count ?? 0);
 }
 
+/**
+ * Give videos that are in `video_static` their collection state row and start
+ * the trial of the new ones. Safe to repeat.
+ */
+export async function startVideoCollection(
+  pool: Pick<Pool, "query">,
+  aids: bigint[],
+): Promise<number> {
+  const result = await pool.query(
+    "SELECT fn_start_video_collection($1::bigint[]) AS count",
+    [aids.map((aid) => aid.toString())],
+  );
+  return Number(result.rows[0]?.count ?? 0);
+}
+
 export async function getNextMinuteDueAt(
   pool: Pool,
   now = new Date(),

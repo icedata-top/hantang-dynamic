@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-const stringList = z.array(z.string());
 const numberList = z.array(z.number());
 
 export const legacyWhitelistPaths = [
@@ -14,16 +13,6 @@ export const legacyWhitelistPaths = [
     "whitelist.video.content_keywords",
   ],
   ["processing.filtering.pid_v2_whitelist", "whitelist.recommendation.pid_v2"],
-  [
-    "minute.bootstrap_label_content_types",
-    "whitelist.minute_bootstrap.label_content_types",
-  ],
-  ["minute.bootstrap_label_origin", "whitelist.minute_bootstrap.label_origin"],
-  [
-    "minute.bootstrap_label_writers",
-    "whitelist.minute_bootstrap.label_writers",
-  ],
-  ["minute.bootstrap_tid_v2_allowlist", "whitelist.minute_bootstrap.tid_v2"],
 ] as const;
 
 export const whitelistSchema = z.object({
@@ -35,15 +24,6 @@ export const whitelistSchema = z.object({
   }),
   recommendation: z.object({
     pidV2: z.array(z.number().int().positive()).default([]),
-  }),
-  minuteBootstrap: z.object({
-    labelContentTypes: stringList.default(["vocaloid", "maybe_vocaloid"]),
-    labelOrigin: z.string().default("rule"),
-    labelWriters: stringList.default([
-      "classification_apply",
-      "classification_trigger",
-    ]),
-    tidV2: z.array(z.coerce.number().int()).default([2022, 2061, 4215]),
   }),
 });
 
@@ -110,34 +90,6 @@ export function createWhitelistConfig(
           ["whitelist", "recommendation", "pid_v2"],
           "UPDATE_INFO_PID_V2_WHITELIST",
           [],
-        ),
-      ),
-    },
-    minuteBootstrap: {
-      labelContentTypes: listValue(
-        getConfigValue(
-          ["whitelist", "minute_bootstrap", "label_content_types"],
-          "MINUTE_BOOTSTRAP_LABEL_CONTENT_TYPES",
-          ["vocaloid", "maybe_vocaloid"],
-        ),
-      ),
-      labelOrigin: getConfigValue(
-        ["whitelist", "minute_bootstrap", "label_origin"],
-        "MINUTE_BOOTSTRAP_LABEL_ORIGIN",
-        "rule",
-      ),
-      labelWriters: listValue(
-        getConfigValue(
-          ["whitelist", "minute_bootstrap", "label_writers"],
-          "MINUTE_BOOTSTRAP_LABEL_WRITERS",
-          ["classification_apply", "classification_trigger"],
-        ),
-      ),
-      tidV2: numberListValue(
-        getConfigValue(
-          ["whitelist", "minute_bootstrap", "tid_v2"],
-          "MINUTE_BOOTSTRAP_TID_V2_ALLOWLIST",
-          [2022, 2061, 4215],
         ),
       ),
     },

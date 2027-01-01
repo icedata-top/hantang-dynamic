@@ -86,7 +86,7 @@ content_keywords = []
 
 | TOML key | Environment variable | Default | Effect |
 | --- | --- | --- | --- |
-| `whitelist.video.type_ids` | `TYPE_ID_WHITE_LIST` | `[]` | Video types admitted by the type check. The same values also seed the monitoring `tid_v1` fallback list once, when the collection whitelist table is first created; later runs do not re-seed it. |
+| `whitelist.video.type_ids` | `TYPE_ID_WHITE_LIST` | `[]` | Video types admitted by the type check. |
 | `whitelist.video.tid_v2` | `TID_V2_WHITE_LIST` | `[]` | `tid_v2` values the type check also admits, besides `type_ids`. |
 | `whitelist.video.copyright_types` | `COPYRIGHT_WHITE_LIST` | `[]` | Copyright types admitted by the copyright check. |
 | `whitelist.video.content_keywords` | `CONTENT_WHITE_LIST` | `[]` | Keywords that bypass the type and copyright checks. Blank keywords are invalid. |
@@ -103,9 +103,8 @@ video is stored or fully refetched; changing the list does not re-evaluate
 videos already stored.
 
 The `pid_v2` whitelist that admits related videos is **not** a TOML setting. It
-lives in the database table `collection_whitelist` (kind `pid_v2`), together
-with the `tid_v2` list that decides which videos are minute-monitored. See
-[Monitoring whitelist](database.md#monitoring-whitelist). Recommendation
+lives in the database table `collection_whitelist` (kind `pid_v2`). See
+[Related-video list](database.md#related-video-list). Recommendation
 admission requires a listed `pid_v2`, and the list is read at the start of each
 collection run, so edits apply without a restart. `--update-info
 --pid-v2-whitelist` overrides the database list for that run only.

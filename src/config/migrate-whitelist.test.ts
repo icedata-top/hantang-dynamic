@@ -38,12 +38,6 @@ type_id_whitelist = [28] # type comment
 copyright_whitelist = [1]
 pid_v2_whitelist = [7]
 
-[minute]
-bootstrap_label_content_types = ["vocaloid"]
-bootstrap_label_origin = "rule" # origin comment
-bootstrap_label_writers = ["classification_apply"]
-bootstrap_tid_v2_allowlist = [2022]
-
 [whitelist.video]
 # existing destination section
 `;
@@ -57,17 +51,10 @@ bootstrap_tid_v2_allowlist = [2022]
       copyright_types: [1],
     },
     recommendation: { pid_v2: [7] },
-    minute_bootstrap: {
-      label_content_types: ["vocaloid"],
-      label_origin: "rule",
-      label_writers: ["classification_apply"],
-      tid_v2: [2022],
-    },
   });
   assert.match(migrated, /content_blacklist = \["spam"\] # keep/);
   assert.match(migrated, /"music", # inside array/);
   assert.match(migrated, /type_ids = \[28\] # type comment/);
-  assert.match(migrated, /label_origin = "rule" # origin comment/);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(readdirSync(join(file, "..")), ["config.toml"]);
   assert.deepEqual(loadConfigToml(file).whitelist, parsed.whitelist);
@@ -143,18 +130,6 @@ test("a symlinked config without legacy keys remains readable", (t) => {
     video: { content_keywords: ["music"] },
   });
   assert.equal(readFileSync(target, "utf-8"), readFileSync(link, "utf-8"));
-});
-
-test("migration retains numeric-string minute IDs", (t) => {
-  const file = configFile(
-    t,
-    `[minute]\nbootstrap_tid_v2_allowlist = ["2022"]\n`,
-  );
-  const migrated = loadConfigToml(file);
-  assert.deepEqual(migrated.whitelist, {
-    minute_bootstrap: { tid_v2: ["2022"] },
-  });
-  assert.match(readFileSync(file, "utf-8"), /tid_v2 = \["2022"\]/);
 });
 
 test("invalid migrated whitelist leaves the original config untouched", (t) => {

@@ -212,49 +212,15 @@ which includes each of these shared times.
 `target_delta_lower`..`target_delta_upper` range after parsing.
 `MINUTE_ENABLED` accepts `1`, `true`, `yes`, and `on` as true values.
 
-## Bootstrap eligibility
+## Which videos are sampled
 
-Bootstrap eligibility is configured under `[whitelist.minute_bootstrap]`:
+Every video in `video_static` is sampled, and a new one starts its trial as soon
+as it is there. No zone or label takes part; see
+[Which videos are sampled](database.md#which-videos-are-sampled).
 
-```toml
-[whitelist.minute_bootstrap]
-label_content_types = ["vocaloid", "maybe_vocaloid"]
-label_origin = "rule"
-label_writers = ["classification_apply", "classification_trigger"]
-tid_v2 = [2022, 2061, 4215]
-```
-
-| TOML key | Environment variable | Default | Effect |
-| --- | --- | --- | --- |
-| `label_content_types` | `MINUTE_BOOTSTRAP_LABEL_CONTENT_TYPES` | `["vocaloid", "maybe_vocaloid"]` | Eligible formal label types. |
-| `label_origin` | `MINUTE_BOOTSTRAP_LABEL_ORIGIN` | `rule` | Required label origin. |
-| `label_writers` | `MINUTE_BOOTSTRAP_LABEL_WRITERS` | `["classification_apply", "classification_trigger"]` | Eligible label writers. |
-| `tid_v2` | `MINUTE_BOOTSTRAP_TID_V2_ALLOWLIST` | `[2022, 2061, 4215]` | **Deprecated.** Only seeds `collection_whitelist` when `init-schema` first creates it. Edit that table instead. |
-
-On startup, the app automatically moves these former TOML keys in `config.toml`
-to their current locations:
-
-| Former TOML key | Current TOML key |
-| --- | --- |
-| `minute.bootstrap_label_content_types` | `whitelist.minute_bootstrap.label_content_types` |
-| `minute.bootstrap_label_origin` | `whitelist.minute_bootstrap.label_origin` |
-| `minute.bootstrap_label_writers` | `whitelist.minute_bootstrap.label_writers` |
-| `minute.bootstrap_tid_v2_allowlist` | `whitelist.minute_bootstrap.tid_v2` |
-
-Existing environment variable names remain valid.
-
-Without a formal label, whether a video is minute-monitored is decided by the
-database-resident `collection_whitelist`, not by TOML: a video qualifies when
-its `tid_v2` or its `pid_v2` is listed, and the legacy tid (`tid_v1`) stands in
-until either of those is known. A database trigger on `processed_videos`
-applies it, including pulling non-whitelisted videos back out, except videos
-added by hand. See [Monitoring whitelist](database.md#monitoring-whitelist).
-
-`label_content_types`, `label_origin`, `label_writers` and the
-`[minute]` bootstrap settings are still baked into the stored SQL function
-defaults. After changing them, run `pnpm init-schema` against the database and
-restart the application. Without schema initialization, the trigger keeps using
-the previously installed values.
+The `[minute]` bootstrap settings and `processed_backfill_new_video_age_days`
+are baked into the stored SQL function defaults. After changing them, run
+`pnpm init-schema` against the database and restart the application.
 
 ## Metrics
 

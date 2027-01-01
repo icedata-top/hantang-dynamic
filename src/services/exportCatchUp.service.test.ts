@@ -31,6 +31,8 @@ const originalWait = config.application.apiWaitTime;
 let tables: DuckDBConnection;
 let mysqlAids: Set<string>;
 let mysqlDown: boolean;
+/** Videos whose minute sampling the exporter started. */
+let sampledAids: string[];
 let openConnections: number;
 let connectionAttempts: number;
 
@@ -59,6 +61,15 @@ beforeEach(async () => {
   `);
   mysqlAids = new Set();
   mysqlDown = false;
+  sampledAids = [];
+  mock.method(
+    Database.getInstance(),
+    "startVideoCollection",
+    async (aids: bigint[]) => {
+      sampledAids.push(...aids.map(String));
+      return aids.length;
+    },
+  );
   openConnections = 0;
   connectionAttempts = 0;
   config.application.apiWaitTime = 0;
@@ -313,10 +324,12 @@ test("a failing MySQL does not stop a tracker and its videos are written later",
     await exportMissedVideos(db);
     assert.equal(openConnections, 0);
     assert.deepEqual([...mysqlAids], []);
+    assert.deepEqual(sampledAids, []);
 
     mysqlDown = false;
     await exportMissedVideos(db);
     assert.deepEqual([...mysqlAids], ["41"]);
+    assert.deepEqual(sampledAids, ["41"]);
   });
 });
 

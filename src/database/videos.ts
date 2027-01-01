@@ -419,10 +419,8 @@ function batchVideoRow(item: ProcessedVideoBatchItem) {
 
 /**
  * Lift the disabled priority of stored videos that were rejected or marked
- * deleted and now pass, because the collection state upsert run by the
- * processed_videos trigger leaves a priority of -1 untouched. Rows the whitelist
- * excluded stay as they are: the upsert revives those itself. Must run in the
- * caller's transaction, before the new verdicts, which clear the mark, are
+ * deleted and now pass, because nothing else lifts a priority of -1. Must run in
+ * the caller's transaction, before the new verdicts, which clear the mark, are
  * written.
  */
 async function releaseNewlyPassedVideos(
@@ -466,8 +464,7 @@ async function releaseNewlyPassedVideos(
      SET priority = 0,
          updated_at = now()
      WHERE aid = ANY($1::bigint[])
-       AND priority = -1
-       AND monitor_source IS DISTINCT FROM 'whitelist_excluded'`,
+       AND priority = -1`,
     [released],
   );
 }
@@ -475,8 +472,7 @@ async function releaseNewlyPassedVideos(
 /**
  * Persist a bounded set of full-detail videos in a single transaction. TAG
  * snapshots are authoritative only when supplied. Monitoring is not decided
- * here: the processed_videos trigger re-evaluates each inserted or changed
- * video against collection_whitelist.
+ * here: the processed_videos trigger applies each new or changed verdict.
  */
 export async function markVideosProcessedWithCollectionState(
   pool: Pool,
@@ -745,7 +741,7 @@ export async function updateProcessedVideoMetadata(
 
 /**
  * Persist a processed video. Monitoring is not decided here: the
- * processed_videos trigger re-evaluates the video against collection_whitelist.
+ * processed_videos trigger applies the verdict.
  */
 export async function markVideoProcessedWithCollectionState(
   pool: Pool,
@@ -956,7 +952,7 @@ export async function unmarkVideo(
     await releaseNewlyPassedVideos(client, [
       { aid, is_filtered: passes, is_deleted: false },
     ]);
-    // The processed_videos trigger re-evaluates the collection state.
+    // The processed_videos trigger applies the change to the collection state.
     await client.query(
       `UPDATE processed_videos
        SET is_deleted = false,
