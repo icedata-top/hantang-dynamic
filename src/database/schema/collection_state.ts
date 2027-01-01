@@ -655,6 +655,9 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
   // table, whoever inserts, with a fixed search_path. Not as the role running
   // this, which may be a superuser: the state table's owner can add triggers to
   // it, and those would run with the rights of this function.
+  // Nobody else may execute it, or they could hang it on a temp table of their
+  // own and write with those rights; firing the trigger needs no such privilege.
+  // One query is one transaction, so the function is never visible while open.
   await pool.query(`
     CREATE OR REPLACE FUNCTION fn_video_static_collection_state()
     RETURNS trigger AS $$
@@ -665,6 +668,8 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
     $$ LANGUAGE plpgsql SECURITY DEFINER;
 
     DO $$
+    DECLARE
+      grantee_name text;
     BEGIN
       EXECUTE format(
         'ALTER FUNCTION fn_video_static_collection_state() SET search_path = %I, pg_temp',
@@ -675,6 +680,19 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         (SELECT pg_get_userbyid(relowner) FROM pg_class
          WHERE oid = 'video_collection_state'::regclass)
       );
+      REVOKE EXECUTE ON FUNCTION fn_video_static_collection_state() FROM PUBLIC;
+      -- Default privileges may also have granted it to named roles.
+      FOR grantee_name IN
+        SELECT acl.grantee::regrole::text
+        FROM pg_proc AS proc, aclexplode(proc.proacl) AS acl
+        WHERE proc.oid = 'fn_video_static_collection_state()'::regprocedure
+          AND acl.grantee NOT IN (0, proc.proowner)
+      LOOP
+        EXECUTE format(
+          'REVOKE EXECUTE ON FUNCTION fn_video_static_collection_state() FROM %s',
+          grantee_name
+        );
+      END LOOP;
     END;
     $$
   `);

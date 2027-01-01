@@ -109,6 +109,12 @@ test("no zone or label list takes part in the collection state functions", async
     created,
     /FUNCTION fn_video_static_collection_state\(\)[^$]*\$\$[^$]*\$\$ LANGUAGE plpgsql SECURITY DEFINER/,
   );
+  // A definer function left executable can be attached to anyone's temp table.
+  const definer = calls.find((call) => call.sql.includes("SECURITY DEFINER"));
+  assert.match(
+    definer?.sql ?? "",
+    /REVOKE EXECUTE ON FUNCTION fn_video_static_collection_state\(\) FROM PUBLIC/,
+  );
 });
 
 test("schema initialization creates video_static and the trial function before the trigger", async () => {
