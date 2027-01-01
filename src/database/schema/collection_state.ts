@@ -672,8 +672,11 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
       EXECUTE FUNCTION fn_processed_video_collection_state()
   `);
 
-  // video_static also has writers outside this application. The hourly copy
-  // runs with its own search_path, so the function keeps the one of this schema.
+  // video_static also has writers outside this application, and some of them may
+  // write that table only. The function therefore runs as the owner of the state
+  // table, whoever inserts, with a fixed search_path. Not as the role running
+  // this, which may be a superuser: the state table's owner can add triggers to
+  // it, and those would run with the rights of this function.
   await pool.query(`
     CREATE OR REPLACE FUNCTION fn_video_static_collection_state()
     RETURNS trigger AS $$
@@ -681,7 +684,21 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
       PERFORM fn_start_video_collection(ARRAY(SELECT aid FROM inserted));
       RETURN NULL;
     END;
-    $$ LANGUAGE plpgsql SET search_path FROM CURRENT
+    $$ LANGUAGE plpgsql SECURITY DEFINER;
+
+    DO $$
+    BEGIN
+      EXECUTE format(
+        'ALTER FUNCTION fn_video_static_collection_state() SET search_path = %I, pg_temp',
+        current_schema()
+      );
+      EXECUTE format(
+        'ALTER FUNCTION fn_video_static_collection_state() OWNER TO %I',
+        (SELECT pg_get_userbyid(relowner) FROM pg_class
+         WHERE oid = 'video_collection_state'::regclass)
+      );
+    END;
+    $$
   `);
 
   await pool.query(`

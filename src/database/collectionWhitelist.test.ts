@@ -104,6 +104,11 @@ test("no zone or label list takes part in the collection state functions", async
     created,
     /AFTER INSERT ON video_static\s+REFERENCING NEW TABLE AS inserted/,
   );
+  // Roles that may write video_static only must still be able to insert.
+  assert.match(
+    created,
+    /FUNCTION fn_video_static_collection_state\(\)[^$]*\$\$[^$]*\$\$ LANGUAGE plpgsql SECURITY DEFINER/,
+  );
 });
 
 test("schema initialization creates video_static and the trial function before the trigger", async () => {
