@@ -46,6 +46,10 @@ export async function initializeSchema(
 
   await initVideoHistorySchema(pool);
 
+  // Before the collection state: its minute trigger writes the crossing table,
+  // and the application may be running while this does.
+  await initCollectionQueueSchema(pool);
+
   await Promise.all([
     initUserHistorySchema(pool),
     initCollectionStateSchema(pool),
@@ -54,7 +58,6 @@ export async function initializeSchema(
   await repairInactiveVideoCollectionStates(pool);
 
   await Promise.all([
-    initCollectionQueueSchema(pool),
     initCronVideoDaily(pool, schema),
     initCronVideoDailyLatest(pool, schema),
     initCronVideoStatic(pool, schema),

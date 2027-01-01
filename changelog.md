@@ -15,14 +15,26 @@ Upgrade notes:
 - `[whitelist.minute_bootstrap]`, its environment variables and
   `pnpm reevaluate-collection` are gone.
   `fn_reevaluate_collection_whitelist()` is dropped.
+- `pnpm init-schema` adds `video_collection_gate_crossings.previous_at`. Then
+  run `scripts/fix-gate-crossing-times.sql` once: it rewrites the stored
+  crossings from the minute history, deletes those whose time cannot be known,
+  and keeps the old rows. See `docs/config/database.md`.
 
 Changes:
 
 - A video starts its trial when it is exported to MySQL, or when the hourly copy
   brings it into `video_static`. Zones, formal labels and `monitor_source` no
   longer decide anything; filtered and deleted videos stay out.
+- Records a view gate crossing only between two minute samples, one below the
+  gate and one at or above it, and stores the time of both. A first sample and
+  the daily refresh record none. A jump over several gates records each of them.
 - Adds `processed_videos.always_admit` for videos admitted by hand: the content
   rules never reject them again. See `docs/config/database.md`.
+- Swaps far fewer videos between the Watch Later lists at night: videos sampled
+  every 60 minutes or less are listed first, and above 60 minutes an unlisted
+  video has to be 8 times as urgent to replace a listed one.
+- Reads a Watch Later list once more when it cannot be read. One failed read
+  swapped several hundred videos to the other account and back.
 - Treats an HTTP 412 answer to a logged-in account as risk control, like `-352`.
   Subtitle jobs then pause that account and go on with the next one instead of
   failing three times with `[object Object]`, and the tracker pauses instead of

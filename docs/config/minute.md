@@ -72,12 +72,19 @@ already holds it; if several do, one keeps it. New target videos, and those
 above an account's 980, go to the account with the most free places.
 
 The target is two fifths the newest videos and three fifths those with the
-shortest sampling interval among the others. A video that a healthy account already lists is ranked as
-if its interval were half, and in the newest part as if it were half as old, so
-it leaves the list only for a clearly more urgent video. Without this, each
-change of an interval near the cut would swap videos, and Bilibili allows an
-account only about 1,000 deletes in each of the two 12-hour windows that start at
-00:00 and 12:00 UTC.
+shortest sampling interval among the others, videos at 60 minutes or less before
+all slower ones. A video that a healthy account already lists leaves only for a
+clearly more urgent one: in the newest part it is ranked as if it were half as
+old, at 60 minutes or less as if its interval were half, and above 60 minutes an
+unlisted video has to be 8 times as urgent. A listed video is compared every
+75 s, so its interval follows the night slowdown at once, while an unlisted one
+keeps its last interval until its next sample. Bilibili allows an account only
+about 1,000 deletes in each of the two 12-hour windows that start at 00:00 and
+12:00 UTC.
+
+A list that cannot be read is read once more in the same scan. An account left
+out of a cycle leaves half as many places, so the other account takes over the
+most urgent videos and gives them back afterwards, about 700 deletes.
 
 Reconciliation first deletes items not assigned to the account from all healthy
 accounts, then adds target items. Each item is mutated with its own POST, with

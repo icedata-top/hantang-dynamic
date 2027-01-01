@@ -56,6 +56,21 @@ export async function initCollectionQueueSchema(pool: Pool): Promise<void> {
     DROP COLUMN IF EXISTS source_task_id
   `);
 
+  // The view count passed the gate between two minute samples: previous_at is
+  // the last one below it, crossed_at the first one at or above it.
+  await pool.query(`
+    ALTER TABLE video_collection_gate_crossings
+    ADD COLUMN IF NOT EXISTS previous_at timestamptz
+  `);
+  await pool.query(`
+    COMMENT ON COLUMN video_collection_gate_crossings.previous_at IS
+    'Time of the last minute sample below the gate'
+  `);
+  await pool.query(`
+    COMMENT ON COLUMN video_collection_gate_crossings.crossed_at IS
+    'Time of the first minute sample at or above the gate: the crossing happened after previous_at and no later than this'
+  `);
+
   // ── Gate value helper functions ──────────────────────────────────
   await pool.query(`
     CREATE OR REPLACE FUNCTION fn_video_collection_exact_gate_value(
@@ -81,6 +96,25 @@ export async function initCollectionQueueSchema(pool: Pool): Promise<void> {
         WHEN p_view < 100000 THEN ((p_view / 10000)  + 1) * 10000
         ELSE                      ((p_view / 100000) + 1) * 100000
       END
+    $$ LANGUAGE sql IMMUTABLE PARALLEL SAFE
+  `);
+
+  // Every gate above p_previous_view that p_current_view reaches. No rows
+  // when either view is unknown.
+  await pool.query(`
+    CREATE OR REPLACE FUNCTION fn_video_collection_gates_between(
+      p_previous_view bigint,
+      p_current_view bigint
+    ) RETURNS SETOF bigint AS $$
+      SELECT gate
+      FROM (
+        SELECT generate_series(1000::bigint, 9000, 1000)
+        UNION ALL
+        SELECT generate_series(10000::bigint, 90000, 10000)
+        UNION ALL
+        SELECT generate_series(100000::bigint, p_current_view, 100000)
+      ) AS gates(gate)
+      WHERE gate > p_previous_view AND gate <= p_current_view
     $$ LANGUAGE sql IMMUTABLE PARALLEL SAFE
   `);
 

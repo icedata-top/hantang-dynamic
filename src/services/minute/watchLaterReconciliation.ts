@@ -289,7 +289,11 @@ export async function runAutomaticWatchLaterManagement(
       }
       let snapshot: WatchLaterSnapshot | null = null;
       try {
-        snapshot = await fetchWatchLaterSnapshot(account.toViewClient);
+        // Try a failed read once more: without this account the others have
+        // to hold the most urgent videos, which swaps hundreds and back.
+        snapshot =
+          (await fetchWatchLaterSnapshot(account.toViewClient)) ??
+          (await fetchWatchLaterSnapshot(account.toViewClient));
       } catch (error) {
         if (error instanceof ToViewRateLimitError) {
           options.onAccountRateLimited?.(id);

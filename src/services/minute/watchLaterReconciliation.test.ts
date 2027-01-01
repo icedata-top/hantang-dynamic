@@ -207,6 +207,21 @@ test("invalid snapshots are unhealthy and publish no routing membership", async 
   assert.deepEqual(healthy, [[]]);
 });
 
+test("a list that fails to read once is read again and keeps its account", async () => {
+  const healthy: bigint[][] = [];
+  await runAutomaticWatchLaterManagement(
+    database(),
+    [account([{ code: -500, data: { count: 0, list: [] } }, snapshot([])])],
+    undefined,
+    {
+      onHealthyAccounts(ids) {
+        healthy.push([...ids]);
+      },
+    },
+  );
+  assert.deepEqual(healthy, [[7n]]);
+});
+
 test("sync failure excludes only that account from published routing health", async () => {
   const healthy: bigint[][] = [];
   await runAutomaticWatchLaterManagement(

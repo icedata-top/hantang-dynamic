@@ -116,7 +116,9 @@ It is called in two places:
 - The exporter, right after it has written videos to MySQL.
 - The trigger `trg_video_static_collection_state`, when the hourly copy inserts
   rows into `video_static`. This also covers videos that something other than
-  this application wrote to MySQL.
+  this application wrote to MySQL. Its function runs with the rights of the
+  owner of `video_collection_state`, so a role that may only write
+  `video_static` can still insert.
 
 A trigger on `processed_videos` locks a video at priority `-1` when it is
 filtered out or deleted, and calls the function for a listed video that is
@@ -141,3 +143,27 @@ ON CONFLICT DO NOTHING;
 
 `pnpm init-schema` creates the table and seeds it once from
 `whitelist.recommendation.pid_v2`. Later runs never re-seed it.
+
+## View gate crossings
+
+`video_collection_gate_crossings` has one row for each video and view gate
+(every 1,000 below 10,000, every 10,000 below 100,000, every 100,000 above) that
+the minute history shows being passed. Only the minute trigger on `video_minute`
+writes it.
+
+| Column | Meaning |
+| --- | --- |
+| `previous_at`, `previous_view` | The last minute sample below the gate. |
+| `crossed_at`, `current_view` | The first minute sample at or above it. |
+
+The gate was passed after `previous_at` and no later than `crossed_at`; the
+distance between the two is how exact the time is. A jump over several gates
+gives one row for each, with the same two samples.
+
+There is no row when that time cannot be known: the first sample of a video was
+already at or above the gate, or the video passed it without minute samples on
+both sides. Subtitle state and recommendation refresh follow the view count, so
+they go on without a row.
+
+Rows written before `previous_at` existed are corrected once by
+`scripts/fix-gate-crossing-times.sql`.

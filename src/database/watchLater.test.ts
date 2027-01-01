@@ -20,11 +20,12 @@ test("desired sets use deterministic 600/400 pools for one through three account
     );
     assert.match(query, /LIMIT \(\$1 \* 3 \/ 5\)/);
     assert.match(query, /\(\$1 \* 2 \/ 5\)/);
-    // Listed videos rank as if their interval, or their age, were half.
+    // 60 minutes or less goes first; listed videos are favoured on both sides.
     assert.match(
       query,
-      /priority \* CASE WHEN aid = ANY\(\$2::bigint\[\]\) THEN 1 ELSE 2 END/,
+      /WHEN aid = ANY\(\$2::bigint\[\]\) THEN 1\s+WHEN priority <= 60 THEN 2\s+ELSE 8/,
     );
+    assert.match(query, /ORDER BY slow ASC, priority_order ASC/);
     assert.match(
       query,
       /\(pubdate \+ extract\(epoch FROM now\(\)\)::bigint\) \/ 2/,
