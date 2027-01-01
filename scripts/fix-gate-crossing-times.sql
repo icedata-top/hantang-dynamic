@@ -12,7 +12,9 @@
 --
 -- The rows as they were are kept in
 -- video_collection_gate_crossings_before_previous_at. It commits every 500
--- videos and can be run again after an interruption.
+-- videos and can be run again after an interruption. That table is filled only
+-- when it is first created: after a rollback to code that writes rows without
+-- previous_at, rename it before running this again.
 --
 -- Undo (the trigger is off so that re-inserted rows do not queue subtitles):
 --
@@ -61,7 +63,7 @@ BEGIN
       WHERE aid = ANY(batch) AND previous_at IS NULL
     ),
     -- The first sample at or above each gate, with the sample just before it.
-    -- One read of each video's history through the aid index.
+    -- Histories are read through the aid index.
     found AS (
       SELECT old.id, history.*
       FROM unnest(batch) AS video(aid)
