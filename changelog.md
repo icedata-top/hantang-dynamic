@@ -27,6 +27,11 @@ Changes:
 
 - Adds `processed_videos.always_admit` for videos admitted by hand: the content
   rules never reject them again. See `docs/config/database.md`.
+- Swaps far fewer videos between the Watch Later lists at night: videos sampled
+  every 60 minutes or less are listed first, and above 60 minutes an unlisted
+  video has to be 8 times as urgent to replace a listed one.
+- Reads a Watch Later list once more when it cannot be read. One failed read
+  swapped several hundred videos to the other account and back.
 - Treats an HTTP 412 answer to a logged-in account as risk control, like `-352`.
   Subtitle jobs then pause that account and go on with the next one instead of
   failing three times with `[object Object]`, and the tracker pauses instead of

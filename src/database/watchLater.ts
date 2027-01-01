@@ -5,10 +5,14 @@ export type WatchLaterAction = "add" | "delete";
 
 /**
  * The target set: 2/5 by newest publish date, then 3/5 by shortest sampling
- * interval among the others.
- * A video in `listedAids` (on a list now) is ranked as if its interval, or in
- * the newest part its age, were half. It leaves only for a clearly more urgent
- * video, so small changes of the interval do not swap videos every cycle.
+ * interval among the others, videos at 60 minutes or less before all slower
+ * ones.
+ * A video in `listedAids` (on a list now) leaves only for a clearly more urgent
+ * one, so changes of the interval do not swap videos every cycle. Among the
+ * newest it is ranked as if its age were half, at 60 minutes or less as if its
+ * interval were half. Above 60 minutes an unlisted video has to be 8 times as
+ * urgent: a listed video is compared every 75 s and slows down with the night
+ * at once, an unlisted one only at its next sample.
  */
 export async function getDesiredWatchLaterSet(
   pool: Pool,
@@ -50,8 +54,12 @@ export async function getDesiredWatchLaterSet(
      ),
      priority_candidates AS (
        SELECT aid,
-              priority * CASE WHEN aid = ANY($2::bigint[]) THEN 1 ELSE 2 END
-                AS priority_order,
+              priority > 60 AS slow,
+              priority * CASE
+                WHEN aid = ANY($2::bigint[]) THEN 1
+                WHEN priority <= 60 THEN 2
+                ELSE 8
+              END AS priority_order,
               aid <> ALL($2::bigint[]) AS unlisted
        FROM video_collection_state AS state
        WHERE priority > 0
@@ -61,17 +69,17 @@ export async function getDesiredWatchLaterSet(
            FROM rolling_candidates
            WHERE rolling_candidates.aid = state.aid
          )
-       ORDER BY priority_order ASC, unlisted ASC, aid ASC
+       ORDER BY slow ASC, priority_order ASC, unlisted ASC, aid ASC
        LIMIT ($1 * 3 / 5)
      )
-     SELECT aid, 0 AS section, priority_order, unlisted,
+     SELECT aid, 0 AS section, slow, priority_order, unlisted,
             NULL::bigint AS pubdate_order
      FROM priority_candidates
      UNION ALL
-     SELECT aid, 1 AS section, 0 AS priority_order, FALSE AS unlisted,
-            pubdate_order
+     SELECT aid, 1 AS section, FALSE AS slow, 0 AS priority_order,
+            FALSE AS unlisted, pubdate_order
      FROM rolling_candidates
-     ORDER BY section ASC, priority_order ASC, unlisted ASC,
+     ORDER BY section ASC, slow ASC, priority_order ASC, unlisted ASC,
               pubdate_order DESC NULLS LAST, aid ASC`,
     [targetCount, listedAids.map(String)],
   );
