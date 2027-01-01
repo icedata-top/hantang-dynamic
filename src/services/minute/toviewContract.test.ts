@@ -36,26 +36,31 @@ test("To View validator accepts only complete matching int32 tuples", () => {
   });
 });
 
-test("To View validator rejects malformed counters, mismatched aids, and duplicates", () => {
-  const malformed = item(2);
+test("a video without usable counters stays on the list and is not sampled", () => {
+  const withoutStat = item(2);
+  withoutStat.stat.aid = 0;
+  const malformed = item(3);
   malformed.stat.view = -1;
-  const zeroAid = item(0);
-  const oversized = item(5);
-  oversized.stat.like = 2_147_483_648;
-  const mismatched = item(3);
-  mismatched.stat.aid = 4;
   const result = validateToViewResponse(
-    {
-      code: 0,
-      data: {
-        count: 6,
-        list: [item(1), malformed, zeroAid, oversized, mismatched, item(1)],
-      },
-    },
+    { code: 0, data: { count: 3, list: [item(1), withoutStat, malformed] } },
     sampledAt,
   );
+  assert.equal(result.complete, true);
+  assert.deepEqual(
+    result.samples.map((sample) => sample.aid),
+    [1n],
+  );
+  assert.deepEqual(result.unsampledAids, [2n, 3n]);
+});
+
+test("To View validator rejects items without a usable aid and duplicates", () => {
+  const result = validateToViewResponse(
+    { code: 0, data: { count: 3, list: [item(1), item(0), item(1)] } },
+    sampledAt,
+  );
+  assert.equal(result.complete, false);
   assert.equal(result.samples.length, 1);
-  assert.equal(result.invalidItemCount, 5);
+  assert.equal(result.invalidItemCount, 2);
 });
 
 test("To View validator keeps valid items when pid_v2 is absent, null, or malformed", () => {

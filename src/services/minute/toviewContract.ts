@@ -23,6 +23,9 @@ const toViewItemSchema = z.object({
   }),
 });
 
+/** What makes an item a list member, whatever its counters are. */
+const toViewMemberSchema = z.object({ aid: safeAid });
+
 const toViewResponseSchema = z.object({
   code: z.number().int(),
   message: z.string().optional(),
@@ -38,6 +41,11 @@ const toViewResponseSchema = z.object({
 export interface ToViewValidationResult {
   complete: boolean;
   samples: CompleteVideoMinuteTuple[];
+  /**
+   * On the list, without usable counters. A video uploaded a few hours ago can
+   * come with `stat.aid` 0.
+   */
+  unsampledAids: bigint[];
   invalidItemCount: number;
   invalidPidV2Count: number;
   pidV2Metadata: Array<{ aid: bigint; pidV2: number }>;
@@ -71,6 +79,7 @@ export function validateToViewResponse(
     return {
       complete: false,
       samples: [],
+      unsampledAids: [],
       invalidItemCount: 1,
       invalidPidV2Count: 0,
       pidV2Metadata: [],
@@ -84,6 +93,7 @@ export function validateToViewResponse(
     return {
       complete: false,
       samples: [],
+      unsampledAids: [],
       invalidItemCount: 0,
       invalidPidV2Count: 0,
       pidV2Metadata: [],
@@ -93,6 +103,7 @@ export function validateToViewResponse(
   }
 
   const samples: CompleteVideoMinuteTuple[] = [];
+  const unsampledAids: bigint[] = [];
   const pidV2Metadata: Array<{ aid: bigint; pidV2: number }> = [];
   const tidV2Metadata: Array<{ aid: bigint; tidV2: number }> = [];
   const seenAids = new Set<number>();
@@ -100,21 +111,22 @@ export function validateToViewResponse(
   let invalidPidV2Count = 0;
 
   for (const valueItem of response.data.list) {
+    const member = toViewMemberSchema.safeParse(valueItem);
+    if (!member.success || seenAids.has(member.data.aid)) {
+      invalidItemCount += 1;
+      continue;
+    }
+    seenAids.add(member.data.aid);
+
     const itemResult = toViewItemSchema.safeParse(valueItem);
     if (
       !itemResult.success ||
       itemResult.data.aid !== itemResult.data.stat.aid
     ) {
-      invalidItemCount += 1;
+      unsampledAids.push(BigInt(member.data.aid));
       continue;
     }
 
-    if (seenAids.has(itemResult.data.aid)) {
-      invalidItemCount += 1;
-      continue;
-    }
-
-    seenAids.add(itemResult.data.aid);
     samples.push(toSample(itemResult.data, sampledAt));
 
     const parsedTidV2 = tidV2.safeParse(itemResult.data.tidv2);
@@ -146,6 +158,7 @@ export function validateToViewResponse(
       invalidItemCount === 0 &&
       response.data.count === response.data.list.length,
     samples,
+    unsampledAids,
     invalidItemCount,
     invalidPidV2Count,
     pidV2Metadata,

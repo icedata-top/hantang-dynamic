@@ -112,16 +112,21 @@ export async function fetchWatchLaterSnapshot(
   now = new Date(),
 ): Promise<WatchLaterSnapshot | null> {
   const snapshot = await fetchCompleteToViewSnapshot(client, () => now);
-  if (!snapshot || snapshot.samples.length > WATCH_LATER_MEMBERSHIP_CAPACITY) {
-    return null;
-  }
+  if (!snapshot) return null;
+  const aids = new Set(
+    [
+      ...snapshot.samples.map((sample) => sample.aid),
+      ...snapshot.unsampledAids,
+    ].map(String),
+  );
+  if (aids.size > WATCH_LATER_MEMBERSHIP_CAPACITY) return null;
   if (snapshot.invalidPidV2Count > 0) {
     logger.warn(
       `Watch Later snapshot ignored pid_v2 metadata for ${snapshot.invalidPidV2Count} item(s)`,
     );
   }
   return {
-    aids: new Set(snapshot.samples.map((sample) => sample.aid.toString())),
+    aids,
     samples: snapshot.samples,
     pidV2Metadata: snapshot.pidV2Metadata,
     tidV2Metadata: snapshot.tidV2Metadata,

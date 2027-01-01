@@ -30,6 +30,10 @@ Changes:
   the daily refresh record none. A jump over several gates records each of them.
 - Adds `processed_videos.always_admit` for videos admitted by hand: the content
   rules never reject them again. See `docs/config/database.md`.
+- Reads a Watch Later list that holds a video without usable counters (`stat.aid`
+  is 0 on some uploads a few hours old). The video stays a list member and gives
+  no sample. The whole list was rejected for it, so the account could not be
+  synced or changed.
 - Swaps far fewer videos between the Watch Later lists at night: videos sampled
   every 60 minutes or less are listed first, and above 60 minutes an unlisted
   video has to be 8 times as urgent to replace a listed one.

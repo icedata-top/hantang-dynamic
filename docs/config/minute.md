@@ -58,10 +58,13 @@ The supported topology is one running application client for each database.
 That client may load multiple Bilibili accounts.
 
 Every reconciliation cycle starts with a snapshot-health scan of all enabled
-accounts. A snapshot is healthy only when the To View response is complete and
-valid and contains at most 1,000 items. Healthy snapshots update the observed
-account membership and available `pid_v2` metadata before the healthy account
-set is published to minute sampling. Until then sampling uses the lists of the
+accounts. A snapshot is healthy only when the To View response is complete,
+every item has a video id that no other item has, and it contains at most 1,000
+items. An item without usable counters, such as `stat.aid` 0 on an upload a few
+hours old, stays a list member and gives no sample; when it is due, the batch API
+samples it. Healthy snapshots update the observed account membership and
+available `pid_v2` metadata before the healthy account set is published to
+minute sampling. Until then sampling uses the lists of the
 previous scan; after a failed cycle, and before the first scan, it uses none. A
 listed video's `tid_v2` is filled from the response only while the stored value
 is missing or 0; a stored non-zero `tid_v2` is kept.

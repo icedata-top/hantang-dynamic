@@ -222,6 +222,24 @@ test("a list that fails to read once is read again and keeps its account", async
   assert.deepEqual(healthy, [[7n]]);
 });
 
+test("a list with a video without counters is synced with that video on it", async () => {
+  const synced: bigint[][] = [];
+  const list = snapshot([1, 2]);
+  const second = list.data.list[1];
+  assert.ok(second);
+  second.stat.aid = 0;
+  await runAutomaticWatchLaterManagement(
+    database({
+      async syncWatchLaterSnapshot(_accountId, aids) {
+        synced.push(aids);
+        return 0;
+      },
+    }),
+    [account([list])],
+  );
+  assert.deepEqual(synced, [[1n, 2n]]);
+});
+
 test("sync failure excludes only that account from published routing health", async () => {
   const healthy: bigint[][] = [];
   await runAutomaticWatchLaterManagement(
