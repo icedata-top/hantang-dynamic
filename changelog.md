@@ -15,6 +15,10 @@ Upgrade notes:
   (and their environment variables) now only seed `collection_whitelist` the
   first time it is created. Edit the table afterwards. See
   `docs/config/database.md`.
+- `pnpm init-schema` adds `video_collection_gate_crossings.previous_at`. Then
+  run `scripts/fix-gate-crossing-times.sql` once: it rewrites the stored
+  crossings from the minute history, deletes those whose time cannot be known,
+  and keeps the old rows. See `docs/config/database.md`.
 - The trigger only reacts to future changes. Stored videos are not
   re-evaluated by the upgrade. To apply the rules to them, first run the
   read-only dry run (`pnpm reevaluate-collection --active-only`, or another
@@ -25,6 +29,9 @@ Upgrade notes:
 
 Changes:
 
+- Records a view gate crossing only between two minute samples, one below the
+  gate and one at or above it, and stores the time of both. A first sample and
+  the daily refresh record none. A jump over several gates records each of them.
 - Adds `processed_videos.always_admit` for videos admitted by hand: the content
   rules never reject them again. See `docs/config/database.md`.
 - Swaps far fewer videos between the Watch Later lists at night: videos sampled

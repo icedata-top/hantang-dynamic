@@ -591,32 +591,10 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
             ELSE 0
           END AS priority,
           m.current_view AS last_view,
-          m.previous_view,
           fn_video_collection_next_gate_value(m.current_view) AS next_gate_value,
           fn_video_collection_crossed_gate_value(m.previous_view, m.current_view) AS crossed_gate
         FROM measured m
         LEFT JOIN processed_videos AS video ON video.aid = m.aid
-      ),
-      -- Record daily-level gate crossings.
-      -- For minute-sampled videos the minute trigger usually records crossings
-      -- first; ON CONFLICT (aid, gate_value) DO NOTHING deduplicates.
-      -- No JOIN on video_collection_state — the state row may not exist yet
-      -- for new videos (the main INSERT below creates it).
-      daily_crossings AS (
-        INSERT INTO video_collection_gate_crossings (
-          aid, gate_value, previous_view, current_view, crossed_at
-        )
-        SELECT
-          c.aid,
-          c.crossed_gate,
-          c.previous_view,
-          c.last_view,
-          p_now
-        FROM calculated c
-        WHERE c.crossed_gate IS NOT NULL
-        ORDER BY c.aid
-        ON CONFLICT (aid, gate_value) DO NOTHING
-        RETURNING aid
       )
       INSERT INTO video_collection_state (
         aid, latest_daily_delta, weekly_avg_daily_delta, daily_delta_source,
@@ -1383,16 +1361,32 @@ export async function initCollectionStateSchema(pool: Pool): Promise<void> {
         WHERE s.last_minute_success_at IS NULL
           OR l."time" > s.last_minute_success_at
       ),
+      -- One row for every gate passed between the previous stored sample and
+      -- this one. A first sample records nothing, and neither does a gate that
+      -- an earlier sample had already reached: when it was passed is unknown.
       gate_crossings_recorded AS (
         INSERT INTO video_collection_gate_crossings (
-          aid, gate_value, previous_view, current_view, crossed_at
+          aid, gate_value, previous_view, current_view, previous_at, crossed_at
         )
-        SELECT c.aid, c.crossed_gate, c.previous_view, c.latest_view, c."time"
+        SELECT c.aid, gate.value, c.previous_view, c.latest_view,
+               c.previous_time, c."time"
         FROM computed c
-        WHERE c.crossed_gate IS NOT NULL
-        ORDER BY c.aid
+        CROSS JOIN LATERAL fn_video_collection_gates_between(
+          c.previous_view, c.latest_view
+        ) AS gate(value)
+        -- A scalar subquery stays one index probe per gate; NOT EXISTS could be
+        -- planned as a join over the whole history.
+        WHERE (
+          SELECT earlier.aid
+          FROM video_minute AS earlier
+          WHERE earlier.aid = c.aid
+            AND earlier."time" < c."time"
+            AND earlier."view" >= gate.value
+          LIMIT 1
+        ) IS NULL
+        ORDER BY c.aid, gate.value
         ON CONFLICT (aid, gate_value) DO NOTHING
-        RETURNING aid, gate_value
+        RETURNING aid
       )
       UPDATE video_collection_state s
       SET last_minute_success_at = c."time",

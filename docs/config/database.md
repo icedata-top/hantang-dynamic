@@ -334,10 +334,9 @@ evaluating it, and commits. After each batch the command prints the next
 is rolled back), rerun the same command with that `--from-aid`. Use a new
 pre-image file per run, or keep appending to the same one: restore uses the
 first entry of each aid. Restore writes the saved rows back column by column
-and deletes rows that did not exist before. It does not undo
-`video_collection_gate_crossings` rows that the daily refresh records while
-admitting a video, and it overwrites anything the application changed in those
-rows after the apply, such as the next minute due time.
+and deletes rows that did not exist before. It overwrites anything the
+application changed in those rows after the apply, such as the next minute due
+time.
 
 `fn_reevaluate_collection_whitelist(p_aids)` is the same evaluation for a given
 set of videos. It returns one row per outcome (for example
@@ -355,3 +354,28 @@ hand, there is no command for it.
 
 Run `pnpm init-schema` before upgrading the application: the app reads
 `collection_whitelist` at runtime and the trigger is installed by the schema.
+
+## View gate crossings
+
+`video_collection_gate_crossings` has one row for each video and view gate
+(every 1,000 below 10,000, every 10,000 below 100,000, every 100,000 above) that
+the minute history shows being passed. Only the minute trigger on `video_minute`
+writes it.
+
+| Column | Meaning |
+| --- | --- |
+| `previous_at`, `previous_view` | The last minute sample below the gate. |
+| `crossed_at`, `current_view` | The first minute sample at or above it. |
+
+The gate was passed after `previous_at` and no later than `crossed_at`; the
+distance between the two is how exact the time is. A jump over several gates
+gives one row for each, with the same two samples.
+
+There is no row when that time cannot be known: the first sample of a video was
+already at or above the gate, or the video passed it without minute samples on
+both sides. Subtitle state and recommendation refresh follow the view count, so
+they go on without a row.
+
+Rows written before `previous_at` existed are corrected once by
+`scripts/fix-gate-crossing-times.sql`.
+

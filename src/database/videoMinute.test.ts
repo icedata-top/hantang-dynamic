@@ -73,19 +73,13 @@ test("latest minute batch lookup returns partial rows with nullable counters", a
   assert.deepEqual(values, [["9007199254740993", "42"]]);
 });
 
-test("minute persistence locks affected state before attributing a new crossing", async () => {
+test("minute persistence reads the gates reached before writing the sample", async () => {
   const queries: string[] = [];
   const client = {
     async query(sql: string) {
       queries.push(sql);
-      if (sql.includes("video_collection_gate_crossings")) {
-        const reads = queries.filter((query) =>
-          query.includes("video_collection_gate_crossings"),
-        ).length;
-        return reads === 1
-          ? { rows: [] }
-          : { rows: [{ aid: "1", gate_value: "1000" }] };
-      }
+      if (sql.includes("video_collection_gate_crossings"))
+        return { rows: [{ aid: "1", gate_value: "1000" }] };
       if (sql.includes("INSERT INTO video_minute"))
         return { rows: [], rowCount: 1 };
       return { rows: [] };
@@ -110,22 +104,21 @@ test("minute persistence locks affected state before attributing a new crossing"
   const insert = queries.findIndex((query) =>
     query.includes("INSERT INTO video_minute"),
   );
-  assert.ok(lock >= 0 && lock < insert);
+  const gates = queries.findIndex((query) =>
+    query.includes("video_collection_gate_crossings"),
+  );
+  assert.ok(lock >= 0 && lock < gates && gates < insert);
   assert.match(queries[lock] ?? "", /ORDER BY aid/);
   assert.ok(queries.includes("COMMIT"));
 });
 
 test("gate lookup failure commits the minute sample without a crossing callback", async () => {
-  let calls = 0;
   const client = {
     async query(sql: string) {
       if (sql.includes("INSERT INTO video_minute"))
         return { rows: [], rowCount: 1 };
-      if (sql.includes("video_collection_gate_crossings")) {
-        const reads = calls++;
-        if (reads === 1) throw new Error("gate lookup failed");
-        return { rows: [] };
-      }
+      if (sql.includes("video_collection_gate_crossings"))
+        throw new Error("gate lookup failed");
       return { rows: [] };
     },
     release() {},
