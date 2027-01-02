@@ -137,33 +137,71 @@ export class RecommendationRefreshService {
     },
   ) {}
 
+  /** Resolves null for a video that is deleted or not open to view. */
+  private async fetchDetail(
+    id: string | number,
+  ): Promise<BiliVideoFullDetailResponse | null> {
+    const release = await (
+      this.options.rateLimiter ?? sharedRecommendationApiRateLimiter
+    ).acquire();
+    try {
+      return await this.options.fetchDetail(id);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message.startsWith("VIDEO_UNAVAILABLE:") ||
+          error.message.startsWith("VIDEO_DELETED:"))
+      ) {
+        return null;
+      }
+      throw error;
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * Store videos that are not stored yet, each marked with whether it passes the
+   * content filter. Returns how many rows were written.
+   */
+  async importVideos(
+    videos: ReadonlyArray<{
+      aid: number;
+      pid_v2?: number | null;
+      cover43?: string | null;
+    }>,
+  ): Promise<number> {
+    const details = await runPool(videos, async (item) => ({
+      item,
+      detail: await this.fetchDetail(item.aid),
+    }));
+    const persisted: ProcessedVideoBatchItem[] = [];
+    for (const { item, detail } of details) {
+      if (!detail) continue;
+      const { videoData } =
+        await this.options.detailsService.processVideoDetailResponse(
+          detail.data,
+          { storeOwner: false },
+        );
+      if (validPidV2(item.pid_v2)) videoData.pid_v2 = item.pid_v2;
+      if (typeof item.cover43 === "string" && item.cover43.length > 0) {
+        videoData.cover43 = item.cover43;
+      }
+      const filtered = await filterVideo(videoData);
+      persisted.push({ video: videoData, filtered: filtered !== null });
+    }
+    return this.options.database.markVideosProcessedWithCollectionState(
+      persisted,
+    );
+  }
+
   async collectForAids(
     sources: ReadonlyArray<RecommendationSource>,
   ): Promise<RecommendationRefreshResult> {
     let errors = 0;
-    const fetch = async (id: string | number) => {
-      const release = await (
-        this.options.rateLimiter ?? sharedRecommendationApiRateLimiter
-      ).acquire();
-      try {
-        return await this.options.fetchDetail(id);
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          (error.message.startsWith("VIDEO_UNAVAILABLE:") ||
-            error.message.startsWith("VIDEO_DELETED:"))
-        ) {
-          return null;
-        }
-        throw error;
-      } finally {
-        release();
-      }
-    };
-
     const fetched = await runPool(sources, async (source) => ({
       aid: source.aid,
-      detail: await fetch(source.bvid || Number(source.aid)),
+      detail: await this.fetchDetail(source.bvid || Number(source.aid)),
     }));
     const snapshots = new Map<
       bigint,
@@ -221,29 +259,7 @@ export class RecommendationRefreshService {
           .map((item) => [item.aid, item] as const),
       ).values(),
     ];
-    const admissionDetails = await runPool(admissions, async (item) => ({
-      item,
-      detail: await fetch(item.aid),
-    }));
-    const persisted: ProcessedVideoBatchItem[] = [];
-    for (const { item, detail } of admissionDetails) {
-      if (!detail) continue;
-      const { videoData } =
-        await this.options.detailsService.processVideoDetailResponse(
-          detail.data,
-          { storeOwner: false },
-        );
-      videoData.pid_v2 = item.pid_v2 as number;
-      if (typeof item.cover43 === "string" && item.cover43.length > 0) {
-        videoData.cover43 = item.cover43;
-      }
-      const filtered = await filterVideo(videoData);
-      persisted.push({ video: videoData, filtered: filtered !== null });
-    }
-    const imported =
-      await this.options.database.markVideosProcessedWithCollectionState(
-        persisted,
-      );
+    const imported = await this.importVideos(admissions);
     return { errors, imported, metadataUpdated, snapshots };
   }
 }
