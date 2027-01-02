@@ -117,6 +117,13 @@ const VOCAL_SYNTH_TID_V2 = 2022;
 /** `type_id` of the category VOCALOID·UTAU. */
 const VOCAL_SYNTH_TYPE = 30;
 
+/** Engine and voicebank names that are also everyday words. */
+const EVERYDAY_NAME = "(?:星尘|星塵|赤羽|苍穹|蒼穹|永夜|海伊|牧心|默辰)";
+/** A title bracket that holds nothing but such a name credits the singer. */
+const SINGER_BRACKET = anyOf([
+  String.raw`【 *${EVERYDAY_NAME} *】|\[ *${EVERYDAY_NAME} *\]`,
+]);
+
 export const normalize = (text: string | null) =>
   (text ?? "").normalize("NFKC").toLowerCase();
 
@@ -328,6 +335,11 @@ export function classifyVocalSynth(
       : "unsure";
   }
 
+  // A video can have a `tid_v2` of the general music zone and still be in the
+  // category VOCALOID·UTAU, which is enough beside a singer credit.
+  if (video.type_id === VOCAL_SYNTH_TYPE && SINGER_BRACKET.test(title))
+    return aiVoice ? "unsure" : "accept";
+
   const weakAiVoice = inCategory ? "unsure" : "reject";
   if (GENERIC.test(text)) {
     if (aiVoice) return weakAiVoice;
@@ -353,8 +365,6 @@ export function classifyVocalSynth(
  * marks below are looser than the evidence `classifyVocalSynth` accepts.
  */
 
-/** Engine and voicebank names that are also everyday words. */
-const EVERYDAY_NAME = "(?:星尘|星塵|赤羽|苍穹|蒼穹|永夜|海伊|牧心|默辰)";
 /** An everyday-word name on a singer or software line, or beside an engine. */
 const EVERYDAY_NAME_CREDIT = anyOf([
   String.raw`(?:(?<!原)演唱|(?<!原)歌手|歌姬|歌者|(?<!原)vocal|(?<!原)唱|(?<![原词作])歌|声库|音源|声源|引擎|软件)[ \t]*[:/][ \t]*@?[^\n:/;,]{0,12}?${EVERYDAY_NAME}`,

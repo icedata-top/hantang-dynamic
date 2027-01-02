@@ -73,6 +73,21 @@ const cases: [
     "another tid_v2 zone despite the VOCALOID type",
     { type_id: 30, tid_v2: 2027, title: "ACE" },
   ],
+  [
+    "accept",
+    "singer credit in brackets in the category, despite the tid_v2",
+    { type_id: 30, tid_v2: 2063, title: "我的北极飞【星尘】", tag: "星尘" },
+  ],
+  [
+    "reject",
+    "the same bracket outside the category",
+    { type_id: 21, tid_v2: 2047, title: "【星尘】直播切片" },
+  ],
+  [
+    "reject",
+    "a longer name in the bracket",
+    { type_id: 30, tid_v2: 2027, title: "【星尘斗士】" },
+  ],
   ["accept", "tuning in the category", { type_id: 30, title: "渣调教" }],
   [
     "reject",
