@@ -16,8 +16,8 @@ import {
 import { logger } from "../utils/logger";
 
 /**
- * Follows one account's list to its end, through risk control and network
- * failures. It is meant to run beside the tracker for hours or days.
+ * Follows one account's list to its end, through risk control, limits and
+ * network failures. It is meant to run beside the tracker for days or weeks.
  */
 
 export const BATCH_SIZE = 50;
@@ -53,6 +53,14 @@ export function relationSession(
   return { client, csrf };
 }
 
+/** A wait after a refusal, which a new run takes up where it was. */
+export interface FollowPause {
+  /** When the wait ends (ms). */
+  until: number;
+  /** Waits since the last batch that got through. */
+  count: number;
+}
+
 export interface FollowJob {
   label: string;
   /** The uploaders to follow, most wanted first. */
@@ -67,6 +75,10 @@ export interface FollowJob {
   /** Uploaders who could not be followed, which later runs skip. */
   refused: ReadonlySet<string>;
   recordRefused(mids: string[]): void;
+  /** The wait that the last run was in, if any. */
+  pause?: FollowPause;
+  /** Keep the current wait; undefined once a batch has got through. */
+  savePause(pause: FollowPause | undefined): void;
   /** The wait after a failed request. */
   retryMs: number;
   batchMs(): number;
@@ -76,7 +88,7 @@ export interface FollowJob {
 /**
  * - `done`: nothing is left to follow, or the account is full.
  * - `limit`: bilibili's following limit.
- * - `refused`: a refusal that waiting did not lift, or an unknown code.
+ * - `refused`: a code that is not known to pass with time.
  * - `auth`: the login does not work.
  */
 export type FollowOutcome = "done" | "limit" | "refused" | "auth";
@@ -84,7 +96,7 @@ export type FollowOutcome = "done" | "limit" | "refused" | "auth";
 export async function followList(job: FollowJob): Promise<FollowOutcome> {
   const { label } = job;
   const refused = new Set(job.refused);
-  let pauses = 0;
+  let pauses = job.pause?.count ?? 0;
   // Bilibili does not say why a follow of a batch failed. Only a later batch
   // that gets through shows that it was about the uploader, not the account.
   let pending: string[] = [];
@@ -108,8 +120,18 @@ export async function followList(job: FollowJob): Promise<FollowOutcome> {
     logger.warn(`${label}: ${reason}, going on in ${wait / 3600_000} h`);
     pending = [];
     todo = undefined;
+    job.savePause({ until: Date.now() + wait, count: pauses });
     await job.sleep(wait);
   };
+
+  // A restart must not send a refused account its next batch early.
+  const left = (job.pause?.until ?? 0) - Date.now();
+  if (left > 0) {
+    logger.info(
+      `${label}: still waiting, going on in ${(left / 3600_000).toFixed(1)} h`,
+    );
+    await job.sleep(left);
+  }
 
   while (true) {
     try {
@@ -133,18 +155,13 @@ export async function followList(job: FollowJob): Promise<FollowOutcome> {
       }
       if (result.failedMids.length === batch.length) {
         // A limit or risk control that does not name itself.
-        if (pauses >= 2) {
-          logger.error(
-            `${label}: every follow of a batch still fails after two waits; stopping`,
-          );
-          return "refused";
-        }
         await pause("every follow of a batch failed");
         continue;
       }
       for (const mid of pending) refused.add(mid);
       if (pending.length > 0) job.recordRefused(pending);
       pending = result.failedMids;
+      if (pauses > 0) job.savePause(undefined);
       pauses = 0;
       todo = todo.slice(batch.length);
       logger.info(

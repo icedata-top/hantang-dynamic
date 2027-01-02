@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ import {
 } from "../database/followCandidates";
 import {
   BATCH_SIZE,
+  type FollowPause,
   followList,
   relationSession,
 } from "../services/followRunner";
@@ -60,7 +62,13 @@ const QUERY_CHUNK = 500;
 interface Plan {
   createdAt: string;
   limit: number;
-  accounts: Array<{ uid: string; mids: string[] }>;
+  accounts: Array<{
+    uid: string;
+    mids: string[];
+    /** What `apply` has got to; a new plan starts without it. */
+    pause?: FollowPause;
+    finished?: "done" | "limit";
+  }>;
 }
 
 /** One line of the `--history` file: an upload an outside catalogue lists. */
@@ -358,9 +366,13 @@ function readFailed(path: string): Set<string> {
 }
 
 async function apply(directory: string): Promise<void> {
-  const saved: Plan = JSON.parse(
-    readFileSync(join(directory, "plan.json"), "utf-8"),
-  );
+  const planPath = join(directory, "plan.json");
+  const saved: Plan = JSON.parse(readFileSync(planPath, "utf-8"));
+  // Replaced as a whole, so that a crash cannot leave half a plan.
+  const save = () => {
+    writeFileSync(`${planPath}.new`, JSON.stringify(saved));
+    renameSync(`${planPath}.new`, planPath);
+  };
   const accounts = loadAccounts();
   const sessionOf = (account: AccountContext) => {
     if (!account.cookieFilePath) {
@@ -370,7 +382,13 @@ async function apply(directory: string): Promise<void> {
   };
 
   await Promise.all(
-    saved.accounts.map(async ({ uid, mids }) => {
+    saved.accounts.map(async (entry) => {
+      const { uid, mids, finished } = entry;
+      // Not followed again after a restart, so that an unfollow stays.
+      if (finished) {
+        logger.info(`uid=${uid}: finished earlier (${finished})`);
+        return;
+      }
       const account = accounts.find((each) => each.uid === uid);
       if (!account?.enableFollowManagement) {
         logger.warn(`uid=${uid} is not marked for follow management; skipped`);
@@ -401,10 +419,19 @@ async function apply(directory: string): Promise<void> {
         refused: readFailed(failedPath),
         recordRefused: (refused) =>
           appendFileSync(failedPath, refused.map((mid) => `${mid}\n`).join("")),
+        pause: entry.pause,
+        savePause: (pause) => {
+          entry.pause = pause;
+          save();
+        },
         retryMs: config.application.fetchInterval,
         batchMs: () => BATCH_WAIT_MS * (0.5 + Math.random()),
         sleep,
       });
+      if (outcome === "done" || outcome === "limit") {
+        entry.finished = outcome;
+        save();
+      }
       // What bilibili counts, to hold against what the run reported.
       const count = await fetchFollowingCount(uid, sessionOf(account).client);
       logger.info(`uid=${uid}: ${outcome}, follows ${count} now`);

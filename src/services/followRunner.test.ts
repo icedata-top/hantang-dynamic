@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { AccountAuthError } from "../api/client";
-import { type FollowJob, followList, relationSession } from "./followRunner";
+import {
+  type FollowJob,
+  type FollowPause,
+  followList,
+  relationSession,
+} from "./followRunner";
 
 const mids = Array.from({ length: 160 }, (_, i) => String(i));
 
@@ -19,11 +24,14 @@ const followAll: Answer = (batch, follow) => {
 };
 
 /** Runs the list against an account that answers its batches in turn. */
-async function run(answers: Answer[], limit = 4000) {
+async function run(answers: Answer[], limit = 4000, pause?: FollowPause) {
   const followed = new Set<string>();
   const recorded: string[] = [];
   const sent: string[][] = [];
   const sleeps: number[] = [];
+  const saved: Array<FollowPause | undefined> = [];
+  /** Batches sent before each wait. */
+  const sentBefore: number[] = [];
   const job: FollowJob = {
     label: "test",
     mids,
@@ -42,15 +50,18 @@ async function run(answers: Answer[], limit = 4000) {
     },
     refused: new Set(),
     recordRefused: (list) => recorded.push(...list),
+    pause,
+    savePause: (value) => saved.push(value),
     retryMs: 1000,
     batchMs: () => 1,
     sleep: async (ms) => {
       sleeps.push(ms);
+      if (ms > 1) sentBefore.push(sent.length);
     },
   };
   const outcome = await followList(job);
   const waits = sleeps.filter((ms) => ms > 1);
-  return { outcome, followed, recorded, sent, waits };
+  return { outcome, followed, recorded, sent, waits, saved, sentBefore };
 }
 
 const HOUR = 3600_000;
@@ -115,12 +126,30 @@ test("failures count against uploaders only once a later batch gets through", as
     nobody,
     nobody,
     nobody,
+    nobody,
   ]);
-  assert.equal(limited.outcome, "refused");
+  // However long it refuses, the list is not given up.
+  assert.equal(limited.outcome, "done");
+  assert.equal(limited.followed.size, mids.length);
   assert.deepEqual(limited.recorded, []);
-  assert.deepEqual(limited.waits, [4 * HOUR, 24 * HOUR]);
+  assert.deepEqual(limited.waits, [4 * HOUR, 24 * HOUR, 24 * HOUR, 24 * HOUR]);
+  assert.deepEqual(
+    limited.saved.map((pause) => pause?.count),
+    [1, 2, 3, 4, undefined],
+  );
   // After a wait the uploaders that failed are tried again.
   assert.equal(limited.sent[3][0], "70");
+});
+
+test("a new run waits out the pause it was in before it sends anything", async () => {
+  const result = await run([() => ({ code: 22015 })], 4000, {
+    until: Date.now() + HOUR,
+    count: 1,
+  });
+  assert.equal(result.sentBefore[0], 0);
+  assert.ok(result.waits[0] > HOUR - 60_000 && result.waits[0] <= HOUR);
+  // It counts on from the earlier waits.
+  assert.deepEqual(result.waits.slice(1), [24 * HOUR]);
 });
 
 test("the account is filled no further than the limit", async () => {
