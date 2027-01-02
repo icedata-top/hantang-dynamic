@@ -68,12 +68,15 @@ export function rankUploaders(
   uploaders: Iterable<Uploader>,
   options: {
     followed: ReadonlySet<string>;
-    /** Missed share across the whole catalogue. */
-    baseMissShare: number;
     catalogueMonths: number;
     now: number;
   },
-): { list: RankedUploader[]; funnel: FollowFunnel } {
+): {
+  list: RankedUploader[];
+  funnel: FollowFunnel;
+  /** Missed share of the catalogue across the listed uploaders. */
+  baseMissShare: number;
+} {
   const funnel: FollowFunnel = {
     candidates: 0,
     fewFans: 0,
@@ -83,7 +86,10 @@ export function rankUploaders(
     alreadyFollowed: 0,
     listed: 0,
   };
-  const list: RankedUploader[] = [];
+  const qualified: Array<{
+    uploader: Uploader;
+    creator: ReturnType<typeof chineseVsingerCreator>;
+  }> = [];
   const since = options.now - RATE_WINDOW_SECONDS;
 
   for (const uploader of uploaders) {
@@ -109,7 +115,19 @@ export function rankUploaders(
       funnel.alreadyFollowed++;
       continue;
     }
+    qualified.push({ uploader, creator });
+  }
 
+  // How often videos are missed among the very uploaders being ranked.
+  let allWanted = 0;
+  let allMissed = 0;
+  for (const { uploader } of qualified) {
+    allWanted += uploader.catalogue?.wanted ?? 0;
+    allMissed += uploader.catalogue?.missed ?? 0;
+  }
+  const baseMissShare = allWanted ? allMissed / allWanted : 0;
+
+  const list = qualified.map(({ uploader, creator }): RankedUploader => {
     const { wanted = 0, missed = 0 } = uploader.catalogue ?? {};
     const collectedRate =
       uploader.videos.filter((v) => v.collected && (v.pubdate ?? 0) >= since)
@@ -121,8 +139,8 @@ export function rankUploaders(
         ? Math.max(collectedRate, wanted / options.catalogueMonths)
         : collectedRate;
     // One video's worth of the average, so that a short history says little.
-    const missShare = (missed + options.baseMissShare) / (wanted + 1);
-    list.push({
+    const missShare = (missed + baseMissShare) / (wanted + 1);
+    return {
       mid: uploader.mid,
       name: uploader.name,
       fans: uploader.fans,
@@ -133,15 +151,15 @@ export function rankUploaders(
       monthly,
       missShare,
       gain: monthly * missShare,
-    });
-  }
+    };
+  });
 
   list.sort(
     (a, b) =>
       b.gain - a.gain || b.chinese - a.chinese || Number(a.mid) - Number(b.mid),
   );
   funnel.listed = list.length;
-  return { list, funnel };
+  return { list, funnel, baseMissShare };
 }
 
 /**

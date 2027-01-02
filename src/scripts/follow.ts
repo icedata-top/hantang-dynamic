@@ -129,9 +129,6 @@ const toVideo = (row: StoredVideoRow): UploaderVideo => ({
 interface Catalogue {
   uploads: Map<string, CatalogueUpload[]>;
   records: Map<string, CatalogueRecord>;
-  /** Wanted uploads this database has never seen. */
-  missing: Set<string>;
-  baseMissShare: number;
   months: number;
 }
 
@@ -147,8 +144,6 @@ async function readCatalogue(
   const catalogue: Catalogue = {
     uploads: new Map(),
     records: new Map(),
-    missing: new Set(),
-    baseMissShare: 0,
     months: 1,
   };
   if (!path) return catalogue;
@@ -170,6 +165,7 @@ async function readCatalogue(
   let first = Number.POSITIVE_INFINITY;
   let last = 0;
   let wanted = 0;
+  let missed = 0;
   for (const upload of uploads) {
     first = Math.min(first, upload.pubdate);
     last = Math.max(last, upload.pubdate);
@@ -184,14 +180,13 @@ async function readCatalogue(
     wanted++;
     if (!stored.has(String(upload.aid))) {
       record.missed++;
-      catalogue.missing.add(String(upload.aid));
+      missed++;
     }
     catalogue.records.set(mid, record);
   }
-  catalogue.baseMissShare = wanted ? catalogue.missing.size / wanted : 0;
   catalogue.months = Math.max(1, (last - first) / (30.4 * 86400));
   logger.info(
-    `Catalogue: ${uploads.length} uploads over ${catalogue.months.toFixed(1)} months, ${wanted} wanted, ${catalogue.missing.size} of them never stored (${(catalogue.baseMissShare * 100).toFixed(1)}%)`,
+    `Catalogue: ${uploads.length} uploads over ${catalogue.months.toFixed(1)} months, ${wanted} wanted, ${missed} of them never stored`,
   );
   return catalogue;
 }
@@ -316,7 +311,6 @@ async function plan(
     const catalogue = await readCatalogue(pool, historyPath);
     ranked = rankUploaders(await loadUploaders(pool, catalogue), {
       followed,
-      baseMissShare: catalogue.baseMissShare,
       catalogueMonths: catalogue.months,
       now: Math.floor(Date.now() / 1000),
     });
@@ -347,6 +341,9 @@ async function plan(
   writeFileSync(join(directory, "plan.json"), JSON.stringify(saved));
 
   logger.info(`Funnel: ${JSON.stringify(ranked.funnel)}`);
+  logger.info(
+    `Missed share among the listed uploaders: ${(ranked.baseMissShare * 100).toFixed(1)}%`,
+  );
   for (const { uid, room } of rooms) {
     const list = assigned.get(uid) ?? [];
     const sum = (pick: (u: RankedUploader) => number) =>

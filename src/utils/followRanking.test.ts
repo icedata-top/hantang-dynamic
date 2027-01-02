@@ -24,7 +24,6 @@ const uploader = (
 });
 const options = {
   followed: new Set(["9"]),
-  baseMissShare: 0.1,
   catalogueMonths: 6,
   now,
 };
@@ -34,7 +33,7 @@ test("uploaders whose videos have been missed come first", () => {
     [
       uploader("1", 30),
       uploader("2", 6, { catalogue: { wanted: 12, missed: 10 } }),
-      uploader("3", 6),
+      uploader("3", 6, { catalogue: { wanted: 100, missed: 0 } }),
       uploader("4", 1),
       uploader("5", 6, { fans: 50 }),
       uploader("9", 6),
@@ -46,6 +45,8 @@ test("uploaders whose videos have been missed come first", () => {
     ["2", "1", "3"],
   );
   assert.equal(list[0].monthly, 2);
+  // An uploader the catalogue lacks gets the share of those it has.
+  assert.equal(list[1].missShare, 10 / 112);
   assert.deepEqual(funnel, {
     candidates: 6,
     fewFans: 1,

@@ -162,8 +162,10 @@ Each managed account is filled up to `--limit` followings (4000). The list is
 ordered by `monthly * miss_share`: the collected uploads a month over the last
 six months, times the share expected to be missed without following.
 `--history` takes the uploads an outside catalogue lists, written by
-`scripts/export-tdd-uploads.py`; without it every miss share is zero and the
-order falls back to the number of Chinese uploads.
+`scripts/export-tdd-uploads.py`. An uploader's miss share is what the catalogue
+shows for them, pulled towards the share across all listed uploaders. Without a
+catalogue every miss share is zero and the order falls back to the number of
+Chinese uploads.
 
 The content labels are read from `video_content_labels`. Give `--database-url` a
 role that may read it.
