@@ -5,7 +5,8 @@
 Adds `--follow plan` and `--follow apply`, which choose and follow uploaders for
 the accounts marked `enable_follow_management`.
 
-Samples every video of `video_static`, whatever its zone or label.
+Samples every video of `video_static`, whatever its zone or label, and can
+search keywords for new videos.
 
 Upgrade notes:
 
@@ -25,6 +26,10 @@ Upgrade notes:
 
 Changes:
 
+- Searches keywords for videos published in the last 24 hours and adds those
+  that pass the content rules, every 10 minutes by default. Rejected ones are
+  not stored. Disabled unless `[search] enabled = true`. See
+  `docs/config/search.md`.
 - A video starts its trial when it is exported to MySQL, or when the hourly copy
   brings it into `video_static`. Zones, formal labels and `monitor_source` no
   longer decide anything; filtered and deleted videos stay out.

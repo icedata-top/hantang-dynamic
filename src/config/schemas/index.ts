@@ -10,6 +10,7 @@ export {
 } from "./notifications";
 export { createProcessingConfig, processingSchema } from "./processing";
 export { createRepairConfig, repairSchema } from "./repair";
+export { createSearchConfig, searchSchema } from "./search";
 export { createServerConfig, serverSchema } from "./server";
 export { createSubtitleConfig, subtitleSchema } from "./subtitle";
 export { createWhitelistConfig, whitelistSchema } from "./whitelist";
