@@ -30,6 +30,9 @@ Changes:
   that pass the content rules, every 10 minutes by default. Rejected ones are
   not stored. Disabled unless `[search] enabled = true`. See
   `docs/config/search.md`.
+- Exports a video of the category VOCALOID·UTAU whose title credits a singer
+  with an everyday name alone in brackets, such as `【星尘】`, also when its
+  `tid_v2` names a general music zone.
 - A video starts its trial when it is exported to MySQL, or when the hourly copy
   brings it into `video_static`. Zones, formal labels and `monitor_source` no
   longer decide anything; filtered and deleted videos stay out.
