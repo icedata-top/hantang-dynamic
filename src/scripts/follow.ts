@@ -109,7 +109,8 @@ async function followingsOf(
   return new Set(list.map((entry) => entry.mid.toString()));
 }
 
-const toVideo = (row: StoredVideoRow): UploaderVideo => ({
+/** A stored upload as `rankUploaders` takes it. */
+export const toVideo = (row: StoredVideoRow): UploaderVideo => ({
   pubdate: row.pubdate === null ? null : Number(row.pubdate),
   collected: row.collected,
   evidence:
