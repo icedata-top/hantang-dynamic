@@ -21,6 +21,7 @@ cookie_file = ""               # Path to Netscape cookie file (e.g., "./.cookies
 #   { path = "./.cookies_account1.txt", enable_watch_later = true },
 #   { path = "./.cookies_account2.txt", enable_watch_later = false },
 # ]
+# enable_follow_management = true lets `--follow` add followings to an account.
 #
 # Option 2 (legacy): provide sessdata directly — uid is required in this case
 uid = ""                       # Your Bilibili user ID (required when using sessdata)

@@ -1,0 +1,439 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import type { AxiosInstance } from "axios";
+import { Pool } from "pg";
+import {
+  fetchFollowingCount,
+  fetchFollowingList,
+  followUsers,
+} from "../api/relation";
+import { config } from "../config";
+import { type AccountContext, loadAccounts } from "../core/account";
+import {
+  findCandidateUploaders,
+  findStoredAids,
+  findUploaderProfiles,
+  findUploads,
+  type StoredVideoRow,
+} from "../database/followCandidates";
+import {
+  BATCH_SIZE,
+  followList,
+  relationSession,
+} from "../services/followRunner";
+import { chineseVsingerVideo } from "../utils/chineseVsinger";
+import { sleep } from "../utils/datetime";
+import {
+  assignToAccounts,
+  type CatalogueRecord,
+  MIN_FANS,
+  type RankedUploader,
+  rankUploaders,
+  type Uploader,
+  type UploaderVideo,
+} from "../utils/followRanking";
+import { logger } from "../utils/logger";
+import { classifyVocalSynth } from "../utils/vocalSynth";
+
+/**
+ * Plans which uploaders the accounts marked `enable_follow_management` should
+ * follow, and follows them. It never unfollows.
+ *
+ *   --follow plan  [--history uploads.jsonl] [--database-url URL]
+ *   --follow apply
+ *
+ * `--limit` is the number of followings each account is filled up to (4000),
+ * `--dir` where the plan and its progress are kept (data/follow).
+ */
+
+/** The base wait between batches that `--relation` uses. */
+const BATCH_WAIT_MS = 40_000;
+const QUERY_CHUNK = 500;
+
+interface Plan {
+  createdAt: string;
+  limit: number;
+  accounts: Array<{ uid: string; mids: string[] }>;
+}
+
+/** One line of the `--history` file: an upload an outside catalogue lists. */
+interface CatalogueUpload {
+  aid: number;
+  mid: number;
+  pubdate: number;
+  title: string;
+  tag: string;
+  description: string;
+  /** False when the video was no longer public when the catalogue looked. */
+  alive: boolean;
+  name?: string;
+  fans?: number;
+}
+
+function chunks<T>(list: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let i = 0; i < list.length; i += size) {
+    result.push(list.slice(i, i + size));
+  }
+  return result;
+}
+
+/** The whole following list of an account, which must match bilibili's count. */
+async function followingsOf(
+  uid: string,
+  client: AxiosInstance,
+): Promise<Set<string>> {
+  const count = await fetchFollowingCount(uid, client);
+  const list = await fetchFollowingList(uid, true, client);
+  // A whole page short of the count: a page was lost.
+  if (list.length <= count - BATCH_SIZE) {
+    throw new Error(
+      `uid=${uid} follows ${count} accounts but only ${list.length} could be listed`,
+    );
+  }
+  return new Set(list.map((entry) => entry.mid.toString()));
+}
+
+const toVideo = (row: StoredVideoRow): UploaderVideo => ({
+  pubdate: row.pubdate === null ? null : Number(row.pubdate),
+  collected: row.collected,
+  evidence:
+    row.title === null && row.tag === null
+      ? null
+      : chineseVsingerVideo({
+          title: row.title,
+          tag: row.tag,
+          description: row.description,
+          label:
+            row.is_song === null
+              ? null
+              : {
+                  isSong: row.is_song,
+                  isVirtualSinger: row.is_virtual_singer,
+                  isChineseVirtualSingerSong:
+                    row.is_chinese_virtual_singer_song,
+                },
+        }),
+});
+
+interface Catalogue {
+  uploads: Map<string, CatalogueUpload[]>;
+  records: Map<string, CatalogueRecord>;
+  months: number;
+}
+
+/**
+ * Compare an outside catalogue with the database. "Wanted" are the public
+ * uploads the collection rules accept; "missed" those of them that reached
+ * neither video table.
+ */
+async function readCatalogue(
+  pool: Pool,
+  path: string | undefined,
+): Promise<Catalogue> {
+  const catalogue: Catalogue = {
+    uploads: new Map(),
+    records: new Map(),
+    months: 1,
+  };
+  if (!path) return catalogue;
+
+  const uploads: CatalogueUpload[] = readFileSync(path, "utf-8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const stored = new Set<string>();
+  for (const part of chunks(uploads, 5000)) {
+    for (const aid of await findStoredAids(
+      pool,
+      part.map((upload) => String(upload.aid)),
+    )) {
+      stored.add(aid);
+    }
+  }
+
+  let first = Number.POSITIVE_INFINITY;
+  let last = 0;
+  let wanted = 0;
+  let missed = 0;
+  for (const upload of uploads) {
+    first = Math.min(first, upload.pubdate);
+    last = Math.max(last, upload.pubdate);
+    const mid = String(upload.mid);
+    const list = catalogue.uploads.get(mid) ?? [];
+    list.push(upload);
+    catalogue.uploads.set(mid, list);
+    if (!upload.alive) continue;
+    if (classifyVocalSynth({ ...upload, type_id: 0 }) !== "accept") continue;
+    const record = catalogue.records.get(mid) ?? { wanted: 0, missed: 0 };
+    record.wanted++;
+    wanted++;
+    if (!stored.has(String(upload.aid))) {
+      record.missed++;
+      missed++;
+    }
+    catalogue.records.set(mid, record);
+  }
+  catalogue.months = Math.max(1, (last - first) / (30.4 * 86400));
+  logger.info(
+    `Catalogue: ${uploads.length} uploads over ${catalogue.months.toFixed(1)} months, ${wanted} wanted, ${missed} of them never stored`,
+  );
+  return catalogue;
+}
+
+/** Uploaders that pass the first cut, with everything known about them. */
+async function loadUploaders(
+  pool: Pool,
+  catalogue: Catalogue,
+): Promise<Uploader[]> {
+  const catalogueVideos = new Map<string, Map<string, UploaderVideo>>();
+  for (const [mid, uploads] of catalogue.uploads) {
+    const videos = new Map<string, UploaderVideo>();
+    for (const upload of uploads) {
+      if (!upload.alive) continue;
+      videos.set(String(upload.aid), {
+        pubdate: upload.pubdate,
+        collected: false,
+        evidence: chineseVsingerVideo(upload),
+      });
+    }
+    catalogueVideos.set(mid, videos);
+  }
+
+  const candidates = new Set(await findCandidateUploaders(pool));
+  logger.info(`Candidates from video_static: ${candidates.size}`);
+  for (const [mid, videos] of catalogueVideos) {
+    const chinese = [...videos.values()].filter((v) => v.evidence !== null);
+    if (chinese.length >= 2) candidates.add(mid);
+  }
+  logger.info(`Candidates with the catalogue: ${candidates.size}`);
+
+  const uploaders: Uploader[] = [];
+  let done = 0;
+  for (const mids of chunks([...candidates], QUERY_CHUNK)) {
+    const profiles = await findUploaderProfiles(pool, mids);
+    const batch = new Map<string, Uploader>();
+    for (const mid of mids) {
+      const listed = catalogue.uploads.get(mid)?.[0];
+      const profile = profiles.get(mid);
+      batch.set(mid, {
+        mid,
+        name: profile?.name || listed?.name || "",
+        fans: profile?.fans || listed?.fans || 0,
+        videos: [],
+        catalogue: catalogue.records.get(mid),
+      });
+    }
+    // Uploaders without enough fans are counted but their videos not read.
+    const wanted = [...batch.values()]
+      .filter((uploader) => uploader.fans > MIN_FANS)
+      .map((uploader) => uploader.mid);
+    const seen = new Set<string>();
+    for (const row of await findUploads(pool, wanted)) {
+      seen.add(row.aid);
+      if (row.deleted) continue;
+      batch.get(row.user_id)?.videos.push(toVideo(row));
+    }
+    for (const mid of wanted) {
+      for (const [aid, video] of catalogueVideos.get(mid) ?? []) {
+        if (!seen.has(aid)) batch.get(mid)?.videos.push(video);
+      }
+    }
+    uploaders.push(...batch.values());
+    done += mids.length;
+    logger.info(`Read uploads of ${done}/${candidates.size} uploaders`);
+  }
+  return uploaders;
+}
+
+const TSV_HEADER =
+  "mid\tname\tfans\tuploads\tchinese\tshare\trecent_share\tmonthly\tmiss_share\tgain\n";
+const tsvLine = (u: RankedUploader) =>
+  [
+    u.mid,
+    u.name.replace(/[\t\r\n]/g, " "),
+    u.fans,
+    u.total,
+    u.chinese,
+    u.share.toFixed(2),
+    u.recentShare.toFixed(2),
+    u.monthly.toFixed(2),
+    u.missShare.toFixed(3),
+    u.gain.toFixed(3),
+  ].join("\t");
+
+async function plan(
+  directory: string,
+  limit: number,
+  databaseUrl: string,
+  historyPath: string | undefined,
+): Promise<void> {
+  const accounts = loadAccounts();
+  const managed = accounts.filter((account) => account.enableFollowManagement);
+  if (managed.length === 0) {
+    throw new Error("No account has enable_follow_management = true");
+  }
+
+  const followed = new Set<string>();
+  const rooms: Array<{ uid: string; room: number }> = [];
+  for (const account of accounts) {
+    const followings = await followingsOf(account.uid, account.relationClient);
+    for (const mid of followings) followed.add(mid);
+    logger.info(`uid=${account.uid} follows ${followings.size}`);
+    if (account.enableFollowManagement) {
+      rooms.push({
+        uid: account.uid,
+        room: Math.max(0, limit - followings.size),
+      });
+    }
+  }
+  // Nobody should be told to follow one of our own accounts.
+  for (const account of accounts) followed.add(account.uid);
+
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    max: 1,
+    connectionTimeoutMillis: 10_000,
+    options: `-c search_path="${config.database.schema}" -c default_transaction_read_only=on`,
+  });
+  let ranked: ReturnType<typeof rankUploaders>;
+  try {
+    const catalogue = await readCatalogue(pool, historyPath);
+    ranked = rankUploaders(await loadUploaders(pool, catalogue), {
+      followed,
+      catalogueMonths: catalogue.months,
+      now: Math.floor(Date.now() / 1000),
+    });
+  } finally {
+    await pool.end();
+  }
+
+  const assigned = assignToAccounts(ranked.list, rooms);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(
+    join(directory, "ranked.tsv"),
+    TSV_HEADER + ranked.list.map((u) => `${tsvLine(u)}\n`).join(""),
+  );
+  for (const [uid, list] of assigned) {
+    writeFileSync(
+      join(directory, `follow-${uid}.tsv`),
+      TSV_HEADER + list.map((u) => `${tsvLine(u)}\n`).join(""),
+    );
+  }
+  const saved: Plan = {
+    createdAt: new Date().toISOString(),
+    limit,
+    accounts: [...assigned].map(([uid, list]) => ({
+      uid,
+      mids: list.map((u) => u.mid),
+    })),
+  };
+  writeFileSync(join(directory, "plan.json"), JSON.stringify(saved));
+
+  logger.info(`Funnel: ${JSON.stringify(ranked.funnel)}`);
+  logger.info(
+    `Missed share among the listed uploaders: ${(ranked.baseMissShare * 100).toFixed(1)}%`,
+  );
+  for (const { uid, room } of rooms) {
+    const list = assigned.get(uid) ?? [];
+    const sum = (pick: (u: RankedUploader) => number) =>
+      list.reduce((total, u) => total + pick(u), 0).toFixed(0);
+    logger.info(
+      `uid=${uid}: room ${room}, to follow ${list.length}, about ${sum((u) => u.monthly)} uploads a month, ${sum((u) => u.gain)} of them expected to be missed otherwise`,
+    );
+  }
+}
+
+/** Mids of one account that an earlier run could not follow. */
+function readFailed(path: string): Set<string> {
+  if (!existsSync(path)) return new Set();
+  return new Set(readFileSync(path, "utf-8").split("\n").filter(Boolean));
+}
+
+async function apply(directory: string): Promise<void> {
+  const saved: Plan = JSON.parse(
+    readFileSync(join(directory, "plan.json"), "utf-8"),
+  );
+  const accounts = loadAccounts();
+  const sessionOf = (account: AccountContext) => {
+    if (!account.cookieFilePath) {
+      throw new Error(`uid=${account.uid} has no cookie file`);
+    }
+    return relationSession(account.cookieFilePath, account.uid, directory);
+  };
+
+  await Promise.all(
+    saved.accounts.map(async ({ uid, mids }) => {
+      const account = accounts.find((each) => each.uid === uid);
+      if (!account?.enableFollowManagement) {
+        logger.warn(`uid=${uid} is not marked for follow management; skipped`);
+        return;
+      }
+      const failedPath = join(directory, `failed-${uid}.txt`);
+      const outcome = await followList({
+        label: `uid=${uid}`,
+        mids,
+        limit: saved.limit,
+        listFollowed: async () => {
+          const followed = new Set<string>();
+          let own = 0;
+          for (const each of accounts) {
+            const followings = await followingsOf(
+              each.uid,
+              sessionOf(each).client,
+            );
+            for (const mid of followings) followed.add(mid);
+            if (each === account) own = followings.size;
+          }
+          return { followed, own };
+        },
+        follow: (batch) => {
+          const { client, csrf } = sessionOf(account);
+          return followUsers(client, csrf, batch);
+        },
+        refused: readFailed(failedPath),
+        recordRefused: (refused) =>
+          appendFileSync(failedPath, refused.map((mid) => `${mid}\n`).join("")),
+        retryMs: config.application.fetchInterval,
+        batchMs: () => BATCH_WAIT_MS * (0.5 + Math.random()),
+        sleep,
+      });
+      // What bilibili counts, to hold against what the run reported.
+      const count = await fetchFollowingCount(uid, sessionOf(account).client);
+      logger.info(`uid=${uid}: ${outcome}, follows ${count} now`);
+      if (outcome === "refused" || outcome === "auth") process.exitCode = 1;
+    }),
+  );
+}
+
+export async function runFollow(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      dir: { type: "string", default: "data/follow" },
+      limit: { type: "string", default: "4000" },
+      history: { type: "string" },
+      "database-url": { type: "string" },
+    },
+  });
+  if (positionals[0] === "plan") {
+    await plan(
+      values.dir,
+      Number(values.limit),
+      values["database-url"] ?? config.database.url,
+      values.history,
+    );
+  } else if (positionals[0] === "apply") {
+    await apply(values.dir);
+  } else {
+    throw new Error("Use --follow plan or --follow apply");
+  }
+}

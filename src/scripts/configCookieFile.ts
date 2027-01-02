@@ -14,7 +14,13 @@ export function accountNameFromUname(uname: string, uid: string): string {
   return cleaned || uid;
 }
 
-type CookieEntry = string | { path: string; enable_watch_later: boolean };
+type CookieEntry =
+  | string
+  | {
+      path: string;
+      enable_watch_later: boolean;
+      enable_follow_management: boolean;
+    };
 
 function entryPath(entry: CookieEntry): string {
   return typeof entry === "string" ? entry : entry.path;
@@ -40,6 +46,9 @@ function entriesFrom(data: unknown): CookieEntry[] {
           enable_watch_later:
             (item as { enable_watch_later?: unknown }).enable_watch_later ===
             true,
+          enable_follow_management:
+            (item as { enable_follow_management?: unknown })
+              .enable_follow_management === true,
         });
       }
     }
@@ -64,7 +73,7 @@ export function cookieFilePathsFromToml(content: string): string[] {
 function formatEntry(entry: CookieEntry): string {
   return typeof entry === "string"
     ? JSON.stringify(entry)
-    : `{ path = ${JSON.stringify(entry.path)}, enable_watch_later = ${entry.enable_watch_later} }`;
+    : `{ path = ${JSON.stringify(entry.path)}, enable_watch_later = ${entry.enable_watch_later}${entry.enable_follow_management ? ", enable_follow_management = true" : ""} }`;
 }
 
 function sectionBounds(lines: string[]): { start: number; end: number } | null {

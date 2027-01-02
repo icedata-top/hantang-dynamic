@@ -136,6 +136,49 @@ accounts are checked again and the distribution is recomputed in the next
 cycle, which starts approximately every 15 minutes. Environment cookie paths
 remain authentication-only and do not enable Watch Later.
 
+## Follow management
+
+`enable_follow_management = true` on a cookie-file entry lets the follow planner
+add followings to that account. It never unfollows, and accounts without the
+flag are only read, so that nobody is followed twice.
+
+```toml
+cookie_files = [
+  { path = "./.cookies_account1.txt", enable_follow_management = true },
+]
+```
+
+```sh
+# Write data/follow/: the ranked uploaders, one list per managed account and the plan.
+node dist/index.js --follow plan --history uploads.jsonl --database-url URL
+# Follow what the plan lists.
+node dist/index.js --follow apply
+```
+
+`plan` changes nothing on Bilibili. An uploader qualifies with more than 50
+followers, at least two uploads that are clearly about Chinese virtual singers,
+and at least half of both all and the ten newest stored uploads of that kind.
+Each managed account is filled up to `--limit` followings (4000). The list is
+ordered by `monthly * miss_share`: the collected uploads a month over the last
+six months, times the share expected to be missed without following.
+`--history` takes the uploads an outside catalogue lists, written by
+`scripts/export-tdd-uploads.py`. An uploader's miss share is what the catalogue
+shows for them, pulled towards the share across all listed uploaders. Without a
+catalogue every miss share is zero and the order falls back to the number of
+Chinese uploads.
+
+The content labels are read from `video_content_labels`. Give `--database-url` a
+role that may read it.
+
+`apply` follows 50 accounts at a time and waits 20 to 60 seconds between
+batches. It stops at Bilibili's following limit, waits out risk control (4 h,
+then 24 h), retries failed requests after `fetch_interval` and can be started
+again: what is already followed is skipped. Users who could not be followed
+while others could are kept in `data/follow/failed-<uid>.txt`.
+
+It runs beside the tracker: it reads the cookie files before each request batch,
+never writes them, and keeps its own state files in the plan's directory.
+
 ## Proxies
 
 ```toml
@@ -165,4 +208,4 @@ When both `cookie_files` and `cookie_file` are set, `cookie_files` is used.
 `cookie_file` is the single-account fallback.
 
 `cookie_files` accepts string paths and object entries. Use the object form only
-when an account needs `enable_watch_later` configuration.
+when an account needs `enable_watch_later` or `enable_follow_management`.

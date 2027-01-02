@@ -68,6 +68,11 @@ enum ApiErrorResponseCode {
 /** Bilibili's risk control also refuses with this status and an HTML page. */
 const RISK_CONTROL_HTTP_STATUS = 412;
 
+/** First wait after bilibili's risk control refuses an account's requests. */
+export const RISK_CONTROL_FIRST_PAUSE_MS = 4 * 3600 * 1000;
+/** Wait before each further retry while risk control keeps refusing. */
+export const RISK_CONTROL_REPEAT_PAUSE_MS = 24 * 3600 * 1000;
+
 const ACCOUNT_REFUSAL_CODES: readonly number[] = [
   ApiErrorCode.NotLoggedIn,
   ApiErrorCode.CookieExpired,

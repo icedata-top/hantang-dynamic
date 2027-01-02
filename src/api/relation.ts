@@ -5,6 +5,7 @@ import { logger } from "../utils/logger";
 import {
   accountClient,
   isAccountAuthError,
+  type RequestConfig,
   relationClient,
   simulateBrowserVisit,
 } from "./client";
@@ -471,6 +472,82 @@ export const batchModifyUserRelation = async (
       `Operation ${act} doesn't support batching, falling back to individual requests`,
     );
     return processIndividually(fids, act, reSource, useAccessKey, useCsrf);
+  }
+};
+
+/** How many accounts the account has followed, as bilibili counts them. */
+export const fetchFollowingCount = async (
+  vmid: string,
+  client: AxiosInstance = relationClient,
+): Promise<number> => {
+  // Rejects with the API code, so that a caller can tell a refusal that passes.
+  const response = await client.get<{ data: { following: number } }>("/stat", {
+    params: { vmid },
+    rawApiErrors: true,
+  } as RequestConfig);
+  return response.data.data.following;
+};
+
+/** The account follows as many accounts as bilibili lets it. */
+export const FOLLOW_LIMIT_REACHED = 22009;
+
+/**
+ * Follow several accounts with one account's login. Unlike
+ * `batchModifyUserRelation` it never falls back to one request per user, so a
+ * refusal of the account does not turn into a burst of refused requests.
+ * Login and risk-control refusals throw `AccountAuthError`.
+ */
+export const followUsers = async (
+  client: AxiosInstance,
+  csrf: string,
+  mids: string[],
+): Promise<{ code: number; message: string; failedMids: string[] }> => {
+  const form = new URLSearchParams({
+    fids: mids.join(","),
+    act: String(UserRelationAction.Follow),
+    re_src: String(RelationSource.Profile),
+    csrf,
+  });
+  const requestConfig = {
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Origin: "https://space.bilibili.com",
+      Referer: "https://space.bilibili.com/",
+    },
+    rawApiErrors: true,
+    metadata: { silent: true },
+  };
+  try {
+    const response = await client.post<BatchRelationModifyResponse>(
+      "/batch/modify",
+      form,
+      requestConfig,
+    );
+    return {
+      code: response.data.code,
+      message: response.data.message,
+      failedMids: (response.data.data?.failed_fids ?? []).map(String),
+    };
+  } catch (error) {
+    const refusal = error as {
+      status?: number;
+      code?: number;
+      data?: { message?: string };
+    };
+    // Only an answer with an API code is a refusal; HTTP and network failures
+    // are the caller's to retry.
+    if (
+      isAccountAuthError(error) ||
+      refusal.status !== 200 ||
+      typeof refusal.code !== "number"
+    ) {
+      throw error;
+    }
+    return {
+      code: refusal.code,
+      message: refusal.data?.message ?? "",
+      failedMids: mids,
+    };
   }
 };
 

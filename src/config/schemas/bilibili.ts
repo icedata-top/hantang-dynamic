@@ -7,16 +7,19 @@ const cookieFileInputSchema = z.union([
     .transform((path) => ({
       path,
       enableWatchLater: false,
+      enableFollowManagement: false,
     })),
   z
     .object({
       path: z.string().min(1),
       enable_watch_later: z.boolean().default(false),
+      enable_follow_management: z.boolean().default(false),
     })
     .strict()
-    .transform(({ path, enable_watch_later }) => ({
+    .transform(({ path, enable_watch_later, enable_follow_management }) => ({
       path,
       enableWatchLater: enable_watch_later,
+      enableFollowManagement: enable_follow_management,
     })),
 ]);
 
@@ -24,6 +27,7 @@ const cookieFileSchema = z
   .object({
     path: z.string().min(1),
     enableWatchLater: z.boolean().default(false),
+    enableFollowManagement: z.boolean().default(false),
   })
   .strict();
 

@@ -1,4 +1,9 @@
-import { isAccountAuthError, isRiskControlError } from "../api/client";
+import {
+  isAccountAuthError,
+  isRiskControlError,
+  RISK_CONTROL_FIRST_PAUSE_MS,
+  RISK_CONTROL_REPEAT_PAUSE_MS,
+} from "../api/client";
 import { fetchFollowingList } from "../api/relation";
 import { generateBiliTicket } from "../api/signatures/biliTicket";
 import { config } from "../config";
@@ -18,11 +23,6 @@ import { logger } from "../utils/logger";
 import { notifyNewVideos } from "../utils/notifier/notifier";
 import { DetailsService, type RelatedVideoWorkItem } from "./details.service";
 import { DynamicsService } from "./dynamics.service";
-
-/** First wait after bilibili's risk control refuses the tracker's requests. */
-const RISK_CONTROL_FIRST_PAUSE_MS = 4 * 3600 * 1000;
-/** Wait before each further retry while risk control keeps refusing. */
-const RISK_CONTROL_REPEAT_PAUSE_MS = 24 * 3600 * 1000;
 
 interface PendingRetry {
   workItem: RelatedVideoWorkItem;
