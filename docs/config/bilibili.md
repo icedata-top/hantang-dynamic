@@ -172,8 +172,12 @@ role that may read it.
 
 `apply` follows 50 accounts at a time and waits 20 to 60 seconds between
 batches. It stops at Bilibili's following limit, waits out risk control (4 h,
-then 24 h) and can be started again: what is already followed is skipped, and
-refused users are kept in `data/follow/failed-<uid>.txt`.
+then 24 h), retries failed requests after `fetch_interval` and can be started
+again: what is already followed is skipped. Users who could not be followed
+while others could are kept in `data/follow/failed-<uid>.txt`.
+
+It runs beside the tracker: it reads the cookie files before each request batch,
+never writes them, and keeps its own state files in the plan's directory.
 
 ## Proxies
 

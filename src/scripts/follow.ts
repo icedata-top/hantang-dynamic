@@ -7,15 +7,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import type { AxiosInstance } from "axios";
 import { Pool } from "pg";
 import {
-  isAccountAuthError,
-  isRiskControlError,
-  RISK_CONTROL_FIRST_PAUSE_MS,
-  RISK_CONTROL_REPEAT_PAUSE_MS,
-} from "../api/client";
-import {
-  FOLLOW_LIMIT_REACHED,
   fetchFollowingCount,
   fetchFollowingList,
   followUsers,
@@ -29,8 +23,12 @@ import {
   findUploads,
   type StoredVideoRow,
 } from "../database/followCandidates";
+import {
+  BATCH_SIZE,
+  followList,
+  relationSession,
+} from "../services/followRunner";
 import { chineseVsingerVideo } from "../utils/chineseVsinger";
-import { parseNetscapeCookieFile } from "../utils/cookieFile";
 import { sleep } from "../utils/datetime";
 import {
   assignToAccounts,
@@ -55,7 +53,6 @@ import { classifyVocalSynth } from "../utils/vocalSynth";
  * `--dir` where the plan and its progress are kept (data/follow).
  */
 
-const BATCH_SIZE = 50;
 /** The base wait between batches that `--relation` uses. */
 const BATCH_WAIT_MS = 40_000;
 const QUERY_CHUNK = 500;
@@ -89,16 +86,16 @@ function chunks<T>(list: T[], size: number): T[][] {
 }
 
 /** The whole following list of an account, which must match bilibili's count. */
-async function followingsOf(account: AccountContext): Promise<Set<string>> {
-  const count = await fetchFollowingCount(account.uid, account.relationClient);
-  const list = await fetchFollowingList(
-    account.uid,
-    true,
-    account.relationClient,
-  );
+async function followingsOf(
+  uid: string,
+  client: AxiosInstance,
+): Promise<Set<string>> {
+  const count = await fetchFollowingCount(uid, client);
+  const list = await fetchFollowingList(uid, true, client);
+  // A whole page short of the count: a page was lost.
   if (list.length <= count - BATCH_SIZE) {
     throw new Error(
-      `uid=${account.uid} follows ${count} accounts but only ${list.length} could be listed`,
+      `uid=${uid} follows ${count} accounts but only ${list.length} could be listed`,
     );
   }
   return new Set(list.map((entry) => entry.mid.toString()));
@@ -287,7 +284,7 @@ async function plan(
   const followed = new Set<string>();
   const rooms: Array<{ uid: string; room: number }> = [];
   for (const account of accounts) {
-    const followings = await followingsOf(account);
+    const followings = await followingsOf(account.uid, account.relationClient);
     for (const mid of followings) followed.add(mid);
     logger.info(`uid=${account.uid} follows ${followings.size}`);
     if (account.enableFollowManagement) {
@@ -360,104 +357,58 @@ function readFailed(path: string): Set<string> {
   return new Set(readFileSync(path, "utf-8").split("\n").filter(Boolean));
 }
 
-async function applyAccount(
-  account: AccountContext,
-  accounts: AccountContext[],
-  mids: string[],
-  limit: number,
-  failedPath: string,
-): Promise<void> {
-  const label = `uid=${account.uid}`;
-  const csrf =
-    account.cookieFilePath &&
-    parseNetscapeCookieFile(account.cookieFilePath).find(
-      (cookie) => cookie.name === "bili_jct",
-    )?.value;
-  if (!csrf) throw new Error(`${label}: no bili_jct cookie`);
-  const failed = readFailed(failedPath);
-  let pauses = 0;
-
-  // The following lists are the record of what has been done, so a run that
-  // was interrupted just starts again.
-  const remaining = async () => {
-    const followed = new Set<string>();
-    let own = 0;
-    for (const each of accounts) {
-      const followings = await followingsOf(each);
-      for (const mid of followings) followed.add(mid);
-      if (each === account) own = followings.size;
-    }
-    const todo = mids.filter((mid) => !followed.has(mid) && !failed.has(mid));
-    return todo.slice(0, Math.max(0, limit - own));
-  };
-
-  let todo: string[] | undefined;
-  while (true) {
-    try {
-      todo ??= await remaining();
-      if (todo.length === 0) break;
-      const batch = todo.slice(0, BATCH_SIZE);
-      const result = await followUsers(account.relationClient, csrf, batch);
-      if (result.code === FOLLOW_LIMIT_REACHED) {
-        logger.warn(`${label}: bilibili's following limit is reached`);
-        return;
-      }
-      if (result.code !== 0 || result.failedMids.length === batch.length) {
-        logger.error(
-          `${label}: every follow of a batch was refused (code ${result.code} ${result.message}); stopping`,
-        );
-        process.exitCode = 1;
-        return;
-      }
-      for (const mid of result.failedMids) {
-        failed.add(mid);
-        appendFileSync(failedPath, `${mid}\n`);
-      }
-      pauses = 0;
-      todo = todo.slice(batch.length);
-      logger.info(
-        `${label}: followed ${batch.length - result.failedMids.length}/${batch.length}, ${todo.length} left`,
-      );
-      if (todo.length > 0) await sleep(BATCH_WAIT_MS * (0.5 + Math.random()));
-    } catch (error) {
-      if (isRiskControlError(error)) {
-        const wait =
-          pauses++ === 0
-            ? RISK_CONTROL_FIRST_PAUSE_MS
-            : RISK_CONTROL_REPEAT_PAUSE_MS;
-        logger.warn(`${label}: risk control, going on in ${wait / 3600_000} h`);
-        await sleep(wait);
-        todo = undefined;
-        continue;
-      }
-      if (!isAccountAuthError(error)) throw error;
-      logger.error(`${label}: ${error.message}; stopping`);
-      process.exitCode = 1;
-      return;
-    }
-  }
-  logger.info(`${label}: nothing left to follow`);
-}
-
 async function apply(directory: string): Promise<void> {
   const saved: Plan = JSON.parse(
     readFileSync(join(directory, "plan.json"), "utf-8"),
   );
   const accounts = loadAccounts();
+  const sessionOf = (account: AccountContext) => {
+    if (!account.cookieFilePath) {
+      throw new Error(`uid=${account.uid} has no cookie file`);
+    }
+    return relationSession(account.cookieFilePath, account.uid, directory);
+  };
+
   await Promise.all(
-    saved.accounts.map(({ uid, mids }) => {
+    saved.accounts.map(async ({ uid, mids }) => {
       const account = accounts.find((each) => each.uid === uid);
       if (!account?.enableFollowManagement) {
         logger.warn(`uid=${uid} is not marked for follow management; skipped`);
-        return Promise.resolve();
+        return;
       }
-      return applyAccount(
-        account,
-        accounts,
+      const failedPath = join(directory, `failed-${uid}.txt`);
+      const outcome = await followList({
+        label: `uid=${uid}`,
         mids,
-        saved.limit,
-        join(directory, `failed-${uid}.txt`),
-      );
+        limit: saved.limit,
+        listFollowed: async () => {
+          const followed = new Set<string>();
+          let own = 0;
+          for (const each of accounts) {
+            const followings = await followingsOf(
+              each.uid,
+              sessionOf(each).client,
+            );
+            for (const mid of followings) followed.add(mid);
+            if (each === account) own = followings.size;
+          }
+          return { followed, own };
+        },
+        follow: (batch) => {
+          const { client, csrf } = sessionOf(account);
+          return followUsers(client, csrf, batch);
+        },
+        refused: readFailed(failedPath),
+        recordRefused: (refused) =>
+          appendFileSync(failedPath, refused.map((mid) => `${mid}\n`).join("")),
+        retryMs: config.application.fetchInterval,
+        batchMs: () => BATCH_WAIT_MS * (0.5 + Math.random()),
+        sleep,
+      });
+      // What bilibili counts, to hold against what the run reported.
+      const count = await fetchFollowingCount(uid, sessionOf(account).client);
+      logger.info(`uid=${uid}: ${outcome}, follows ${count} now`);
+      if (outcome === "refused" || outcome === "auth") process.exitCode = 1;
     }),
   );
 }

@@ -5,6 +5,7 @@ import { logger } from "../utils/logger";
 import {
   accountClient,
   isAccountAuthError,
+  type RequestConfig,
   relationClient,
   simulateBrowserVisit,
 } from "./client";
@@ -479,9 +480,11 @@ export const fetchFollowingCount = async (
   vmid: string,
   client: AxiosInstance = relationClient,
 ): Promise<number> => {
+  // Rejects with the API code, so that a caller can tell a refusal that passes.
   const response = await client.get<{ data: { following: number } }>("/stat", {
     params: { vmid },
-  });
+    rawApiErrors: true,
+  } as RequestConfig);
   return response.data.data.following;
 };
 
@@ -526,8 +529,18 @@ export const followUsers = async (
       failedMids: (response.data.data?.failed_fids ?? []).map(String),
     };
   } catch (error) {
-    const refusal = error as { code?: number; data?: { message?: string } };
-    if (isAccountAuthError(error) || typeof refusal.code !== "number") {
+    const refusal = error as {
+      status?: number;
+      code?: number;
+      data?: { message?: string };
+    };
+    // Only an answer with an API code is a refusal; HTTP and network failures
+    // are the caller's to retry.
+    if (
+      isAccountAuthError(error) ||
+      refusal.status !== 200 ||
+      typeof refusal.code !== "number"
+    ) {
       throw error;
     }
     return {
