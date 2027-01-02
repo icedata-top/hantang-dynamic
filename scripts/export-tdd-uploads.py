@@ -26,8 +26,10 @@ with connection.cursor() as cursor:
     cursor.execute(
         """
         SELECT v.aid, v.mid, v.pubdate, v.title, v.tags, v.`desc`, v.code,
-               m.name, m.last_follower
-        FROM tdd_video v LEFT JOIN tdd_member m ON m.mid = v.mid
+               m.name, f.follower
+        FROM tdd_video v
+        LEFT JOIN tdd_member m ON m.mid = v.mid
+        LEFT JOIN tdd_member_follower_record f ON f.id = m.last_follower
         WHERE v.pubdate >= unix_timestamp(%s) AND v.pubdate < unix_timestamp(%s)
         """,
         (since, until),
