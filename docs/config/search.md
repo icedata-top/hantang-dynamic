@@ -24,13 +24,15 @@ start walks all 24 hours, as does the next round for a keyword whose walk
 failed. Bilibili serves at most 1000 results, which for a busy keyword is about
 two days.
 
-A video that passes the [content rules](./processing.md) is stored, exported and
-sampled like one found in a feed. A rejected video is not stored: a stored
+A video that passes the [content rules](./processing.md) is stored like one
+found in a feed. Like those, it is exported and sampled only if the export
+classifier does not reject it, so a logged video can still wait for another
+writer to add it to `video_static`. A video the content rules reject is not stored: a stored
 rejection would keep it out of sampling even when another writer later adds it
 to `video_static`. The search remembers rejections until the video is 24 hours
 old or the service restarts.
 
-Each added video is logged with the minutes since its publication, and counted
+Each stored video is logged with the minutes since its publication, and counted
 in `bili_tracker_videos_processed_total{uid="search"}`.
 
 ## Requests
