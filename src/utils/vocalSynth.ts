@@ -117,10 +117,10 @@ const VOCAL_SYNTH_TID_V2 = 2022;
 /** `type_id` of the category VOCALOID·UTAU. */
 const VOCAL_SYNTH_TYPE = 30;
 
-const normalize = (text: string | null) =>
+export const normalize = (text: string | null) =>
   (text ?? "").normalize("NFKC").toLowerCase();
 
-const withoutCampaigns = (text: string) =>
+export const withoutCampaigns = (text: string) =>
   text.replace(MUSIC_TAG, " ").replace(CAMPAIGN, " ");
 
 /*
@@ -214,6 +214,15 @@ const VOICE_CHANGER = anyOf([`so-?vits|${A}(?:rvc|ddsp)${Z}|变声器`]);
 
 const hasVocalSynthWord = (text: string) =>
   [NAME, GENERIC, PRODUCER, CUT_UP_VOICE, AMBIGUOUS].some((p) => p.test(text));
+
+/** Whether the title or description say that a person sings. */
+export function namesHumanSinging(
+  video: Pick<VideoData, "title" | "description">,
+): boolean {
+  return HUMAN_SINGING.test(
+    `${normalize(video.title)} ; ${normalize(video.description)}`,
+  );
+}
 
 /** Whether the title, tags or description name a voicebank, engine or community. */
 export function namesVirtualSinger(
