@@ -891,6 +891,12 @@ export const dynamicDetailClient = createClient(
   true,
 );
 
+/** Anonymous keyword searches, through the proxy when one is configured. */
+export const searchClient = createClient(
+  `${config.bilibili.apiProxyUrl || "https://api.bilibili.com"}/x/web-interface`,
+  true,
+);
+
 export const webInterfaceClient = createClient(
   config.bilibili.apiProxyUrl
     ? `${config.bilibili.apiProxyUrl}/x/web-interface`

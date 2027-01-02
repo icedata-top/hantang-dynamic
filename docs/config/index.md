@@ -26,6 +26,7 @@ instance is migrating.
 - [Application runtime](./application.md)
 - [Database](./database.md)
 - [Adaptive minute collection](./minute.md)
+- [Keyword search](./search.md)
 - [Processing and filtering](./processing.md)
 - [Export](./export.md)
 - [Notifications](./notifications.md)

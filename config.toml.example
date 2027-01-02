@@ -86,6 +86,12 @@ bootstrap_ttl_hours = 55
 processed_backfill_new_video_age_days = 7
 collection_business_timezone = "Asia/Shanghai"
 
+[search]
+# Keyword search for newly published videos; env: SEARCH_ENABLED, SEARCH_INTERVAL_MS, SEARCH_KEYWORDS
+enabled = false
+interval_ms = 600000          # Wait after each round before the next
+# keywords = ["洛天依", "言和"]  # Replaces the built-in list, see docs/config/search.md
+
 [subtitle]
 # Subtitle collection is global, single-consumer, and direct-to-Bilibili with session cookies.
 enabled = false
