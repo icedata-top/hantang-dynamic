@@ -171,10 +171,15 @@ The content labels are read from `video_content_labels`. Give `--database-url` a
 role that may read it.
 
 `apply` follows 50 accounts at a time and waits 20 to 60 seconds between
-batches. It stops at Bilibili's following limit, waits out risk control (4 h,
-then 24 h), retries failed requests after `fetch_interval` and can be started
-again: what is already followed is skipped. Users who could not be followed
-while others could are kept in `data/follow/failed-<uid>.txt`.
+batches. When risk control refuses, or a whole batch fails, it waits 4 h, then
+24 h each further time, and goes on trying until the list is done, the account
+is full or Bilibili names its following limit. It retries failed requests after
+`fetch_interval`. Users who could not be followed while others could are kept
+in `data/follow/failed-<uid>.txt`.
+
+It can be started again at any time: what is already followed is skipped, a
+wait that was running is waited out, and an account whose list is finished is
+left alone. Both are noted in `plan.json`; a new `plan` starts afresh.
 
 It runs beside the tracker: it reads the cookie files before each request batch,
 never writes them, and keeps its own state files in the plan's directory.
