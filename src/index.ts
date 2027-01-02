@@ -7,6 +7,7 @@ import { startCookieRefresh } from "./services/cookieRefresh.service";
 import { startDailyCoverageCheck } from "./services/dailyCoverage.service";
 import { startExportCatchUp } from "./services/exportCatchUp.service";
 import { MinuteHandler } from "./services/minute/minuteHandler";
+import { startVideoSearch } from "./services/search.service";
 import { SubtitleService } from "./services/subtitle.service";
 import { DynamicTracker } from "./services/tracker";
 import { logger } from "./utils/logger";
@@ -56,6 +57,7 @@ async function runTracker() {
   const stopExportCatchUp = config.export.mysql.enabled
     ? startExportCatchUp()
     : null;
+  const stopVideoSearch = config.search.enabled ? startVideoSearch() : null;
 
   // Load all configured accounts after starting cookie-independent tasks.
   const accounts = loadAccounts();
@@ -81,6 +83,7 @@ async function runTracker() {
     stopCookieRefresh();
     stopExportCatchUp?.();
     stopDailyCoverageCheck?.();
+    stopVideoSearch?.();
     if (minuteHandler) await minuteHandler.stop();
     if (subtitleService) await subtitleService.stop();
     await stopMetricsServer();
