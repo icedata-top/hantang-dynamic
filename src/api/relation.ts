@@ -506,7 +506,11 @@ export const followUsers = async (
     csrf,
   });
   const requestConfig = {
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Origin: "https://space.bilibili.com",
+      Referer: "https://space.bilibili.com/",
+    },
     rawApiErrors: true,
     metadata: { silent: true },
   };
