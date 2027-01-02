@@ -474,6 +474,66 @@ export const batchModifyUserRelation = async (
   }
 };
 
+/** How many accounts the account has followed, as bilibili counts them. */
+export const fetchFollowingCount = async (
+  vmid: string,
+  client: AxiosInstance = relationClient,
+): Promise<number> => {
+  const response = await client.get<{ data: { following: number } }>("/stat", {
+    params: { vmid },
+  });
+  return response.data.data.following;
+};
+
+/** The account follows as many accounts as bilibili lets it. */
+export const FOLLOW_LIMIT_REACHED = 22009;
+
+/**
+ * Follow several accounts with one account's login. Unlike
+ * `batchModifyUserRelation` it never falls back to one request per user, so a
+ * refusal of the account does not turn into a burst of refused requests.
+ * Login and risk-control refusals throw `AccountAuthError`.
+ */
+export const followUsers = async (
+  client: AxiosInstance,
+  csrf: string,
+  mids: string[],
+): Promise<{ code: number; message: string; failedMids: string[] }> => {
+  const form = new URLSearchParams({
+    fids: mids.join(","),
+    act: String(UserRelationAction.Follow),
+    re_src: String(RelationSource.Profile),
+    csrf,
+  });
+  const requestConfig = {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    rawApiErrors: true,
+    metadata: { silent: true },
+  };
+  try {
+    const response = await client.post<BatchRelationModifyResponse>(
+      "/batch/modify",
+      form,
+      requestConfig,
+    );
+    return {
+      code: response.data.code,
+      message: response.data.message,
+      failedMids: (response.data.data?.failed_fids ?? []).map(String),
+    };
+  } catch (error) {
+    const refusal = error as { code?: number; data?: { message?: string } };
+    if (isAccountAuthError(error) || typeof refusal.code !== "number") {
+      throw error;
+    }
+    return {
+      code: refusal.code,
+      message: refusal.data?.message ?? "",
+      failedMids: mids,
+    };
+  }
+};
+
 /**
  * Helper function to process users individually with random delays
  */

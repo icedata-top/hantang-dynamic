@@ -13,6 +13,7 @@ test("cookie file entries default watch-later sampling to disabled", () => {
     {
       path: "./account.txt",
       enableWatchLater: false,
+      enableFollowManagement: false,
     },
   ]);
 });
@@ -25,7 +26,27 @@ test("cookie file entries preserve watch-later enablement", () => {
   });
 
   assert.deepEqual(configuration.cookieFiles, [
-    { path: "./account.txt", enableWatchLater: true },
+    {
+      path: "./account.txt",
+      enableWatchLater: true,
+      enableFollowManagement: false,
+    },
+  ]);
+});
+
+test("cookie file entries mark accounts whose followings may change", () => {
+  const configuration = createBilibiliConfig((tomlPath) => {
+    return tomlPath.join(".") === "bilibili.cookie_files"
+      ? [{ path: "./account.txt", enable_follow_management: true }]
+      : undefined;
+  });
+
+  assert.deepEqual(configuration.cookieFiles, [
+    {
+      path: "./account.txt",
+      enableWatchLater: false,
+      enableFollowManagement: true,
+    },
   ]);
 });
 
@@ -41,7 +62,11 @@ test("normalized cookie entries pass final configuration validation", () => {
 
 test("cookie file entries reject camelCase and stale account-policy fields", () => {
   const invalidEntries = [
-    { path: "./account.txt", enableWatchLater: true },
+    {
+      path: "./account.txt",
+      enableWatchLater: true,
+      enableFollowManagement: false,
+    },
     { path: "./account.txt", capacity: 1 },
     { path: "./account.txt", target_count: 1 },
     { path: "./account.txt", remote_capacity: 1 },
@@ -65,8 +90,8 @@ test("environment cookie paths are authentication-only entries", () => {
   });
 
   assert.deepEqual(configuration.cookieFiles, [
-    { path: "one.txt", enableWatchLater: false },
-    { path: "two.txt", enableWatchLater: false },
+    { path: "one.txt", enableWatchLater: false, enableFollowManagement: false },
+    { path: "two.txt", enableWatchLater: false, enableFollowManagement: false },
   ]);
 });
 
@@ -76,7 +101,7 @@ test("single environment cookie paths are authentication-only entries", () => {
   });
 
   assert.deepEqual(configuration.cookieFiles, [
-    { path: "one.txt", enableWatchLater: false },
+    { path: "one.txt", enableWatchLater: false, enableFollowManagement: false },
   ]);
 });
 
@@ -88,7 +113,7 @@ test("single TOML cookie paths are authentication-only entries", () => {
   });
 
   assert.deepEqual(configuration.cookieFiles, [
-    { path: "one.txt", enableWatchLater: false },
+    { path: "one.txt", enableWatchLater: false, enableFollowManagement: false },
   ]);
 });
 
@@ -100,6 +125,10 @@ test("TOML cookie file string arrays remain authentication-only entries", () => 
   });
 
   assert.deepEqual(configuration.cookieFiles, [
-    { path: "./account.txt", enableWatchLater: false },
+    {
+      path: "./account.txt",
+      enableWatchLater: false,
+      enableFollowManagement: false,
+    },
   ]);
 });

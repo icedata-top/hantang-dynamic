@@ -31,6 +31,8 @@ export interface AccountContext {
   cookieFilePath: string | null;
   /** Whether this loaded cookie account participates in Watch Later sampling. */
   enableWatchLater: boolean;
+  /** Whether the follow planner may add followings to this account. */
+  enableFollowManagement: boolean;
   /** Per-account state manager (state file named by uid when using cookie files) */
   stateManager: StateManager;
   /** Authenticated dynamic API client for this account */
@@ -51,10 +53,15 @@ export function loadCookieFileAccount(
   cookieFile: {
     path: string;
     enableWatchLater: boolean;
+    enableFollowManagement?: boolean;
   },
   fallbackUid?: string,
 ): AccountContext | null {
-  const { path: filePath, enableWatchLater } = cookieFile;
+  const {
+    path: filePath,
+    enableWatchLater,
+    enableFollowManagement = false,
+  } = cookieFile;
   try {
     const cookies = parseNetscapeCookieFile(filePath);
     const jar = createCookieJarFromNetscape(cookies, filePath);
@@ -109,6 +116,7 @@ export function loadCookieFileAccount(
       cookieJar: jar,
       cookieFilePath: filePath,
       enableWatchLater,
+      enableFollowManagement,
       stateManager,
       dynamicClient: client,
       webInterfaceClient,
@@ -128,6 +136,7 @@ export function loadCookieFileAccount(
 interface CookieFileEntry {
   path: string;
   enableWatchLater: boolean;
+  enableFollowManagement?: boolean;
 }
 
 /**
@@ -150,6 +159,9 @@ export function dedupeCookieFiles(
       `Cookie file ${cookieFile.path} is configured more than once (same file as ${existing.path}); ignoring the duplicate.`,
     );
     existing.enableWatchLater ||= cookieFile.enableWatchLater;
+    if (cookieFile.enableFollowManagement) {
+      existing.enableFollowManagement = true;
+    }
   }
   return [...byResolvedPath.values()];
 }
@@ -172,6 +184,7 @@ export function dedupeAccountsByUid(
       `uid=${account.uid} is loaded from both ${existing.cookieFilePath} and ${account.cookieFilePath}; ignoring ${account.cookieFilePath}.`,
     );
     existing.enableWatchLater ||= account.enableWatchLater;
+    existing.enableFollowManagement ||= account.enableFollowManagement;
   }
   return [...byUid.values()];
 }
@@ -218,6 +231,7 @@ export function loadAccounts(): AccountContext[] {
         cookieJar: null,
         cookieFilePath: null,
         enableWatchLater: false,
+        enableFollowManagement: false,
         stateManager: new StateManager("./state.json"),
         dynamicClient: globalDynamicClient,
         webInterfaceClient: globalWebInterfaceClient,

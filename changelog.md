@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Adds `--follow plan` and `--follow apply`, which choose and follow uploaders for
+the accounts marked `enable_follow_management`.
+
 Samples every video of `video_static`, whatever its zone or label.
 
 Upgrade notes:

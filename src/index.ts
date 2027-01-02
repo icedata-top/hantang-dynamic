@@ -217,6 +217,12 @@ async function main() {
     return;
   }
 
+  if (args.includes("--follow")) {
+    const { runFollow } = await import("./scripts/follow");
+    await runFollow(args.slice(args.indexOf("--follow") + 1));
+    return;
+  }
+
   if (args.includes("--relation")) {
     const { runManageRelations } = await import("./scripts/manage-relations");
     await runManageRelations();

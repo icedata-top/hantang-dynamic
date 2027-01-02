@@ -41,7 +41,7 @@ test("converts an existing single cookie_file into cookie_files", () => {
 
 test("preserves Watch Later objects when appending", () => {
   const updated = addCookieFileToToml(
-    '[bilibili]\ncookie_files = [{ path = "./.cookies.old.txt", enable_watch_later = true }]\n',
+    '[bilibili]\ncookie_files = [{ path = "./.cookies.old.txt", enable_watch_later = true, enable_follow_management = true }]\n',
     "./.cookies.new.txt",
   );
   const parsed = parse(updated) as {
@@ -50,7 +50,11 @@ test("preserves Watch Later objects when appending", () => {
     };
   };
   assert.deepEqual(JSON.parse(JSON.stringify(parsed.bilibili?.cookie_files)), [
-    { path: "./.cookies.old.txt", enable_watch_later: true },
+    {
+      path: "./.cookies.old.txt",
+      enable_watch_later: true,
+      enable_follow_management: true,
+    },
     "./.cookies.new.txt",
   ]);
 });
